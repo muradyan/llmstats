@@ -14,8 +14,10 @@ what you delivered: merged PRs, commits, projects, active days, and tokens.
   through SSH. Each session counts once, also when two hosts have a copy.
 - **Outcomes first.** PRs, commits, projects and languages come from the
   transcripts. `llmstats verify-prs` checks the PRs on GitHub.
-- **Exact tokens.** Claude Code writes each API response as several JSONL lines
-  that repeat the same usage. llmstats counts each response once (see
+- **A card for your profile or CV.** `llmstats card` writes an SVG with your
+  merged PRs, active days, streak, languages and a 12-month activity graph.
+- **Tokens counted once.** Claude Code's `/usage` counts each streamed line of a
+  response, about 2x the real number. llmstats counts each response once (see
   [Why the numbers differ from /usage](#why-the-numbers-differ-from-usage)).
 - **Local only.** llmstats has no server. It sends nothing anywhere, except
   PR URLs to GitHub when you run `verify-prs`.
@@ -23,8 +25,11 @@ what you delivered: merged PRs, commits, projects, active days, and tokens.
 
 ## Example
 
-This is the real report of the author, combined from a laptop and a Mac mini
-(`llmstats report --redact`, which hides the project names):
+The card of the author (`llmstats card`), from a laptop and a Mac mini:
+
+<img src="docs/card.svg" alt="llmstats card: merged PRs, active days, longest streak, tokens, activity graph and languages" width="720">
+
+The full report (`llmstats report --redact`, which hides the project names):
 
 ```text
 llmstats · 2 hosts (laptop, macmini) · 2026-02-13 to 2026-11-27
@@ -32,33 +37,33 @@ llmstats · 2 hosts (laptop, macmini) · 2026-02-13 to 2026-11-27
 OUTCOMES
   Merged PRs (verified)  510 in 20 repositories (GitHub: author muradyan, 517 of 517 PRs checked)
   PRs worked on          517 in 20 repositories
-  Commits                514
+  Commits                517
   Projects               17 (9 with 3+ active days)
-  Lines changed          +52,466 / -1,738
-  Languages              Python 34%, JavaScript 21%, Rust 16%, HTML 11%, TypeScript 9%, Shell 7%
+  Lines changed          +65,115 / -495 (Edit and Write tool calls)
+  Languages              Python 34%, JavaScript 21%, Rust 15%, HTML 12%, TypeScript 9%, Shell 7%
 
 ACTIVITY
   Active days    209 (longest streak 72 days, current 72)
   Active time    204 hours (5-minute buckets with activity)
-  Sessions       510 (1,299 prompts, 158 subagent runs)
-  Tool calls     28,938 (602 test runs)
+  Sessions       510 (1,303 prompts, 159 subagent runs)
+  Tool calls     29,018 (606 test runs)
   Hours (local)  ▁▁▁▁▁▁▁▂▂▆▇▇▇▇█▇▅▄▂▂▄▅▄▂
                  0     6     12    18   23
 
 TOKENS BY MODEL
   model                   input   output  cache read  cache write    total
-  claude-opus-5-5        59.36k   19.42M       5.17B       100.8M    5.29B
+  claude-opus-5-5        59.49k   19.48M       5.18B      100.98M     5.3B
   claude-fable-5-2        1.44k  674.15k     136.37M        3.07M  140.11M
   claude-fable-5-1        3.85k  145.46k      14.94M      545.85k   15.63M
   claude-haiku-5-5          226  294.55k       2.14M        1.76M     4.2M
-  total, transcripts     64.87k   20.53M       5.32B      106.17M    5.45B
+  total, transcripts        65k    20.6M       5.33B      106.35M    5.46B
   older days (estimate)                                            ~13.57B
-  total                                                            ~19.01B
+  total                                                            ~19.02B
 
 HOSTS
   host     sessions  active days   tokens  first day   last day    cleanup days
-  laptop        456          206  ~13.58B  2026-02-13  2026-11-27            30
-  macmini        54           70   ~5.43B  2026-08-18  2026-11-27            30
+  laptop        456          206  ~13.59B  2026-02-13  2026-11-27          3650
+  macmini        54           70   ~5.43B  2026-08-18  2026-11-27          3650
 
 MONTHS
   month    days  sessions  PRs  tokens
@@ -71,11 +76,11 @@ MONTHS
   2026-08    26       103    0  ~4.14B  ███████████████████
   2026-09    23        37    0  ~4.36B  ████████████████████
   2026-10    31        30  200  ~4.17B  ███████████████████
-  2026-11    27        84  317   3.63B  █████████████████
+  2026-11    27        84  317   3.64B  █████████████████
 
 TOP PROJECTS
   project     active days  sessions  PRs   tokens
-  project-01           45        33  164    2.31B
+  project-01           45        33  164    2.32B
   project-02           35        35  315    2.12B
   project-03           15         7   29  234.11M
   project-04           10         3    0   80.29M
@@ -86,7 +91,7 @@ TOP PROJECTS
 
 Note: ~ = estimate. Claude Code already deleted the transcripts of 164 days. For these days only the daily totals in stats-cache.json remain: ~13.57B tokens (stats-cache.json counts each streamed line of a response; on 48 days that both sources know, it shows 2.14x the real tokens (median), so llmstats divides by 2.14).
 Note: Outcomes, projects, prompts, tool calls and active time come from the archived transcripts only (from 2026-10-03).
-Note: Provider accounts: 1 subscription account(s); 22 sessions have no account record (API key, cloud provider or an old Claude Code version).
+Note: API providers by session: Anthropic 97, unknown 3. Accounts: 1 Claude account(s); 22 sessions have no account record (older Claude Code versions and some providers do not write it).
 ```
 
 Other formats: `--format md` (Markdown, for a CV or a GitHub profile) and
@@ -117,8 +122,14 @@ On the computer where you want the combined report:
 llmstats pull macmini gpu-server      # copy other computers through SSH (names from ~/.ssh/config)
 llmstats verify-prs                   # optional: check the PRs on GitHub with the gh CLI
 llmstats report                       # the combined report
+llmstats card -o card.svg             # the SVG card
+llmstats schedule install             # every day: collect, pull all remote hosts, check new PRs
 llmstats status                       # the archive of each host, and the data at risk
 ```
+
+To show the card on your GitHub profile, commit `card.svg` to your profile
+repository (`<user>/<user>`) and add `<img src="card.svg" width="720">` to its
+README. The card follows the light or dark setting of the viewer.
 
 `pull` needs only SSH access (key-based) and `tar` on the remote computer.
 llmstats does not have to be installed there. Run `pull` at least every 3 weeks,
@@ -130,7 +141,11 @@ computer. `llmstats status` warns you when a host is close to the cleanup.
 | Command | What it does |
 | --- | --- |
 | `llmstats collect [--host-name NAME] [--quiet]` | Copy new and changed local transcripts into the archive. |
-| `llmstats pull SSH_HOST... [--as NAME]` | Copy new and changed transcripts of remote hosts through SSH. |
+| `llmstats pull SSH_HOST... [--as NAME]` | Copy new and changed transcripts of remote hosts through SSH, and remember the hosts for `sync`. |
+| `llmstats sync [--no-verify]` | `collect`, then `pull` all remembered hosts, then check new PRs on GitHub. |
+| `llmstats schedule install\|uninstall\|status [--at HH:MM]` | Run `sync` every day: `launchd` on macOS, `cron` on Linux. The log is `~/.llmstats/sync.log`. |
+| `llmstats remote list\|remove [SSH_HOST]` | Show or forget the remote hosts of `sync`. The archive of a forgotten host stays. |
+| `llmstats card [-o FILE] [--theme auto\|light\|dark] [--title TEXT]` | Write the SVG card. |
 | `llmstats report [--format text\|md\|json] [--days N] [--since D] [--until D] [--host H] [--redact] [-o FILE]` | Show the combined report. |
 | `llmstats verify-prs [--force]` | Check each PR on GitHub: merged or not, and the author. Needs `gh auth login`. |
 | `llmstats hook install\|uninstall\|status` | Add or remove the `SessionEnd` hook in `~/.claude/settings.json` (a backup is kept). |
@@ -146,7 +161,8 @@ computer. `llmstats status` warns you when a host is close to the cleanup.
 | Test runs | Bash tool calls with `pytest`, `npm test`, `cargo test`, `go test` and similar. |
 | Projects | The working folder of each session (worktrees count as their main folder). |
 | Languages | The file extensions of `Edit` and `Write` tool calls; config and text files are not counted. |
-| Lines changed | Claude Code's own count per session (`cost-state` records). |
+| Lines changed | A line diff of each `Edit` and `MultiEdit` call; the lines of each `Write` call (a second `Write` of the same file counts the difference only). Changes made through Bash commands (scripts, `sed`) are not counted. |
+| API provider | The format of the response ID: Anthropic, Google Vertex AI (`msg_vrtx_`) or Amazon Bedrock (`msg_bdrk_`). |
 | Active days, active time | Days and 5-minute periods with at least one prompt or response. |
 | Sessions, prompts, tool calls, subagent runs | Records in the transcripts. A prompt is a message that you typed, not a tool result. |
 | Tokens | `message.usage` of each API response, counted once: input, output, cache read, cache write. |
@@ -195,13 +211,30 @@ Claude Code folder is not `~/.claude`.
   so a new Claude Code version can change it. The archive keeps the raw
   transcripts, so a fixed parser can read them again.
 - Days that only `stats-cache.json` knows have no projects, PRs or active time.
-- Sessions of API keys and cloud providers (Vertex, Bedrock) have no account
-  record. The report counts them, but cannot name the account.
+- Older Claude Code versions do not write the account record of a session. The
+  report counts these sessions, but cannot name the account.
+
+## Related tools
+
+Other tools cover parts of this. Use the one that fits:
+
+- [ccusage](https://github.com/ccusage/ccusage): detailed local token and cost
+  reports for many AI tools. It also counts each response once.
+- [CodeBurn](https://github.com/getagentseal/codeburn): cost by project and
+  task, commits, many AI tools, and device pairing on a local network.
+- [tokscale](https://github.com/junhoyeo/tokscale) and
+  [viberank](https://github.com/sculptdotfun/viberank): public leaderboards,
+  profiles and badges, based on tokens and cost.
+
+What llmstats adds: an archive of the raw transcripts that the 30-day cleanup
+cannot delete, hosts combined through plain SSH, merged PRs verified on GitHub,
+and a card that shows outcomes, not only tokens. It needs no server and no
+dependencies.
 
 ## Roadmap
 
 1. **v0 (this version):** a local CLI. It combines hosts through SSH, keeps an
-   archive and writes the report.
+   archive, writes the report and the card, and syncs every day.
 2. **v1:** an optional server with GitHub sign-in, a host link for each computer,
    verified PRs, and a public profile page and SVG badge for a CV or a README.
    Only summaries go to the server, never transcripts.

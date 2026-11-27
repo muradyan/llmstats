@@ -11,6 +11,7 @@ keys every response by ``message.id`` + ``requestId`` and keeps it once.
 
 from __future__ import annotations
 
+import difflib
 import gzip
 import json
 import re
@@ -18,7 +19,7 @@ from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Any, Dict, Iterable, List, Optional
 
-PARSER_VERSION = 4
+PARSER_VERSION = 6
 
 USAGE_FIELDS = (
     "input_tokens",
@@ -47,8 +48,63 @@ COMMAND_KINDS = {
 SESSION_BUCKET_SECONDS = 300  # active time is counted in 5-minute buckets
 
 
+# The API provider, from the format of the response ID. Anthropic IDs start
+# with "msg_0"; Google Vertex AI and Amazon Bedrock add a prefix.
+PROVIDER_PREFIXES = (("msg_vrtx_", "vertex"), ("msg_bdrk_", "bedrock"), ("msg_", "anthropic"))
+
+MAX_DIFF_LINES = 4000
+
+
 def classify_command(cmd: str) -> List[str]:
     return [kind for kind, rx in COMMAND_KINDS.items() if rx.search(cmd)]
+
+
+def provider_of(message_id: Any) -> Optional[str]:
+    if not isinstance(message_id, str):
+        return None
+    for prefix, name in PROVIDER_PREFIXES:
+        if message_id.startswith(prefix):
+            return name
+    return None
+
+
+def line_changes(old: str, new: str) -> List[int]:
+    """Return [added, removed] lines between two texts."""
+    a, b = old.splitlines(), new.splitlines()
+    if len(a) + len(b) > MAX_DIFF_LINES:
+        return [len(b), len(a)]
+    added = removed = 0
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op in ("replace", "delete"):
+            removed += i2 - i1
+        if op in ("replace", "insert"):
+            added += j2 - j1
+    return [added, removed]
+
+
+def _edit_lines(name: str, inp: Dict[str, Any], written: Dict[str, str]) -> List[int]:
+    """Lines added and removed by one Edit, MultiEdit or Write tool call."""
+    if name == "Edit":
+        old_text = inp.get("old_string", inp.get("old_str")) or ""
+        new_text = inp.get("new_string", inp.get("new_str")) or ""
+        return line_changes(str(old_text), str(new_text))
+    if name == "MultiEdit":
+        total = [0, 0]
+        for e in inp.get("edits") or []:
+            if isinstance(e, dict):
+                a, r = line_changes(str(e.get("old_string") or ""), str(e.get("new_string") or ""))
+                total[0] += a
+                total[1] += r
+        return total
+    if name == "Write":
+        path = str(inp.get("file_path") or "")
+        content = str(inp.get("content") or "")
+        old = written.get(path)
+        written[path] = content
+        if old is not None:  # the session wrote this file before: count the difference only
+            return line_changes(old, content)
+        return [len(content.splitlines()), 0]
+    return [0, 0]
 
 
 def _epoch(ts: Any) -> Optional[float]:
@@ -81,10 +137,10 @@ def _is_prompt(record: Dict[str, Any]) -> bool:
 def parse_lines(lines: Iterable[str], is_subagent: bool = False) -> Dict[str, Any]:
     """Return the summary of one transcript file."""
     messages: Dict[str, list] = {}  # key -> [epoch, model, sid, in, out, cache_read, cache_write]
-    tools: Dict[str, list] = {}  # tool_use id -> [epoch, sid, name, kinds, ext]
+    tools: Dict[str, list] = {}  # tool_use id -> [epoch, sid, name, kinds, ext, added, removed]
+    written: Dict[str, str] = {}  # file path -> the last content that a Write tool call wrote
     prompts: Dict[str, list] = {}  # record uuid -> [epoch, sid]
     prs: Dict[str, dict] = {}  # url -> {repo, number, ts, sid}
-    lines_changed: Dict[str, list] = {}  # sid -> [added, removed]
     owners: Dict[str, str] = {}  # sid -> account uuid
     sessions: Dict[str, dict] = {}
     buckets = set()
@@ -115,6 +171,9 @@ def parse_lines(lines: Iterable[str], is_subagent: bool = False) -> Dict[str, An
             msg = rec.get("message") or {}
             model = msg.get("model")
             usage = msg.get("usage") or {}
+            prov = provider_of(msg.get("id"))
+            if prov and sid and sid in sessions and not sessions[sid].get("provider"):
+                sessions[sid]["provider"] = prov
             if model and model != "<synthetic>" and usage:
                 key = "%s|%s" % (msg.get("id"), rec.get("requestId"))
                 vals = [int(usage.get(f) or 0) for f in USAGE_FIELDS]
@@ -131,14 +190,18 @@ def parse_lines(lines: Iterable[str], is_subagent: bool = False) -> Dict[str, An
                 inp = block.get("input") if isinstance(block.get("input"), dict) else {}
                 kinds: List[str] = []
                 ext = None
+                changed = [0, 0]
+                tid = block.get("id") or "%s|%s|%d" % (rec.get("uuid"), name, len(tools))
+                if tid in tools:
+                    continue
                 if name == "Bash":
                     kinds = classify_command(str(inp.get("command") or ""))
                 elif name in EDIT_TOOLS:
                     path = inp.get("file_path") or inp.get("notebook_path")
                     if isinstance(path, str):
-                        ext = PurePosixPath(path).suffix.lower() or PurePosixPath(path).name
-                tid = block.get("id") or "%s|%s|%d" % (rec.get("uuid"), name, len(tools))
-                tools[tid] = [ep, sid, name, kinds, ext]
+                        ext = PurePosixPath(path).suffix.lower() or PurePosixPath(path).name.lower()
+                    changed = _edit_lines(name, inp, written)
+                tools[tid] = [ep, sid, name, kinds, ext] + changed
 
         elif kind == "user" and ep is not None and not is_subagent and _is_prompt(rec):
             prompts[rec.get("uuid") or "%s|%s" % (sid, ep)] = [ep, sid]
@@ -155,12 +218,6 @@ def parse_lines(lines: Iterable[str], is_subagent: bool = False) -> Dict[str, An
                         "sid": sid,
                     }
 
-        elif kind == "cost-state" and sid:
-            added = int(rec.get("totalLinesAdded") or 0)
-            removed = int(rec.get("totalLinesRemoved") or 0)
-            cur = lines_changed.get(sid, [0, 0])
-            lines_changed[sid] = [max(cur[0], added), max(cur[1], removed)]
-
         elif kind == "session-owner" and sid and rec.get("accountUuid"):
             owners[sid] = rec["accountUuid"]
 
@@ -171,7 +228,6 @@ def parse_lines(lines: Iterable[str], is_subagent: bool = False) -> Dict[str, An
         "tools": tools,
         "prompts": prompts,
         "prs": prs,
-        "lines": lines_changed,
         "owners": owners,
         "sessions": sessions,
         "buckets": sorted(buckets),

@@ -7,7 +7,7 @@ import sys
 import time
 from typing import List, Optional
 
-from . import __version__, archive, hook, paths, report, store
+from . import __version__, archive, hook, paths, report, schedule, store
 
 
 def _ago(ts) -> str:
@@ -33,19 +33,88 @@ def cmd_collect(args) -> int:
     return 0
 
 
-def cmd_pull(args) -> int:
+def _remotes() -> List[dict]:
+    return [r for r in paths.load_config().get("remotes", []) if isinstance(r, dict) and r.get("ssh")]
+
+
+def _remember_remote(ssh_host: str, name: Optional[str]) -> None:
+    cfg = paths.load_config()
+    remotes = [r for r in cfg.get("remotes", []) if isinstance(r, dict) and r.get("ssh") != ssh_host]
+    remotes.append({"ssh": ssh_host, "name": paths.safe_name(name or ssh_host)})
+    cfg["remotes"] = remotes
+    paths.save_config(cfg)
+
+
+def _pull(pairs, stamp: bool = False) -> int:
     status = 0
-    for ssh_host in args.ssh_hosts:
-        name = args.name if len(args.ssh_hosts) == 1 else None
+    prefix = time.strftime("%Y-%m-%d %H:%M ") if stamp else ""
+    for ssh_host, name in pairs:
         try:
             res = archive.pull_remote(ssh_host, name)
         except Exception as exc:  # noqa: BLE001 - report every host, then continue
-            print("%s: %s" % (ssh_host, exc), file=sys.stderr)
+            print("%s%s: %s" % (prefix, ssh_host, exc), file=sys.stderr)
             status = 1
             continue
-        print("%s: %d transcripts found, %d copied, %d in the archive, %d days in the stats history"
-              % (res["host"], res["files"], res["copied"], res["archived"], res["stats_days"]))
+        print("%s%s: %d transcripts found, %d copied, %d in the archive, %d days in the stats history"
+              % (prefix, res["host"], res["files"], res["copied"], res["archived"], res["stats_days"]))
     return status
+
+
+def cmd_pull(args) -> int:
+    pairs = [(h, args.name if len(args.ssh_hosts) == 1 else None) for h in args.ssh_hosts]
+    status = _pull(pairs)
+    for ssh_host, name in pairs:
+        if paths.host_dir(name or ssh_host).is_dir():
+            _remember_remote(ssh_host, name)
+    return status
+
+
+def cmd_sync(args) -> int:
+    stamp = time.strftime("%Y-%m-%d %H:%M ")
+    res = archive.collect_local()
+    print("%s%s: %d transcripts found, %d copied" % (stamp, res["host"], res["files"], res["copied"]))
+    status = _pull([(r["ssh"], r.get("name")) for r in _remotes()], stamp=True)
+    if not args.no_verify:
+        from . import github
+
+        try:
+            urls = list(store.load().prs)
+            if urls:
+                v = github.verify(urls)
+                print("%sGitHub: %d PRs known, %d checked now, %d merged with %s as the author"
+                      % (stamp, v["known"], v["checked_now"], v["merged_by_viewer"], v["viewer"]))
+        except RuntimeError as exc:
+            print("%sGitHub check skipped: %s" % (stamp, exc), file=sys.stderr)
+    return status
+
+
+def cmd_remote(args) -> int:
+    if args.action == "remove":
+        if not args.ssh_host:
+            raise RuntimeError("give the SSH host to remove")
+        cfg = paths.load_config()
+        before = len(cfg.get("remotes", []))
+        cfg["remotes"] = [r for r in cfg.get("remotes", []) if r.get("ssh") != args.ssh_host]
+        paths.save_config(cfg)
+        print("removed" if len(cfg["remotes"]) < before else "not found")
+        print("The archive of this host stays. `llmstats report --host` can still show it.")
+        return 0
+    remotes = _remotes()
+    if not remotes:
+        print("No remote hosts. `llmstats pull SSH_HOST` adds one.")
+    for r in remotes:
+        print("%s (ssh %s)" % (r.get("name"), r["ssh"]))
+    return 0
+
+
+def cmd_schedule(args) -> int:
+    if args.action == "install":
+        print(schedule.install(args.at))
+    elif args.action == "uninstall":
+        print(schedule.uninstall())
+    else:
+        print(schedule.status())
+    return 0
 
 
 def cmd_report(args) -> int:
@@ -63,6 +132,21 @@ def cmd_report(args) -> int:
         print("wrote %s" % args.output)
     else:
         sys.stdout.write(text)
+    return 0
+
+
+def cmd_card(args) -> int:
+    from .card import render_card
+
+    ds = store.load(args.host or None)
+    if not ds.hosts:
+        print("The archive is empty. Run `llmstats collect` first.", file=sys.stderr)
+        return 1
+    summary = report.compute(ds, redact=True)
+    svg = render_card(summary, theme=args.theme, title=args.title)
+    with open(args.output, "w", encoding="utf-8") as fh:
+        fh.write(svg)
+    print("wrote %s" % args.output)
     return 0
 
 
@@ -95,6 +179,12 @@ def cmd_status(args) -> int:
     local = paths.local_host_name()
     print("llmstats %s · data in %s · this host: %s" % (__version__, paths.home(), local))
     print("SessionEnd hook on this host: %s" % ("installed" if hook.installed() else "not installed"))
+    try:
+        print("Daily sync: %s" % schedule.status())
+    except RuntimeError as exc:
+        print("Daily sync: unknown (%s)" % exc)
+    if _remotes():
+        print("Remote hosts: %s" % ", ".join("%s (ssh %s)" % (r.get("name"), r["ssh"]) for r in _remotes()))
     if not hosts:
         print("The archive is empty. Run `llmstats collect` first.")
         return 0
@@ -146,6 +236,20 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--as", dest="name", help="the name of the host in the reports (one host only)")
     pl.set_defaults(func=cmd_pull)
 
+    sy = sub.add_parser("sync", help="collect this host, pull all remote hosts, and check new PRs on GitHub")
+    sy.add_argument("--no-verify", action="store_true", help="do not check PRs on GitHub")
+    sy.set_defaults(func=cmd_sync)
+
+    rm = sub.add_parser("remote", help="list or remove the remote hosts that `sync` pulls")
+    rm.add_argument("action", choices=["list", "remove"])
+    rm.add_argument("ssh_host", nargs="?")
+    rm.set_defaults(func=cmd_remote)
+
+    sc = sub.add_parser("schedule", help="run `llmstats sync` every day (launchd on macOS, cron on Linux)")
+    sc.add_argument("action", choices=["install", "uninstall", "status"])
+    sc.add_argument("--at", default="12:00", help="the time of day, HH:MM (default 12:00)")
+    sc.set_defaults(func=cmd_schedule)
+
     r = sub.add_parser("report", help="show the combined statistics")
     r.add_argument("--format", choices=["text", "md", "json"], default="text")
     r.add_argument("--output", "-o", help="write the report to this file")
@@ -156,6 +260,14 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--redact", action="store_true", help="hide project names")
     r.add_argument("--top", type=int, default=10, help="the number of projects to show (default 10)")
     r.set_defaults(func=cmd_report)
+
+    cd = sub.add_parser("card", help="write an SVG card for a GitHub profile README or a CV")
+    cd.add_argument("--output", "-o", default="llmstats-card.svg", help="the SVG file (default llmstats-card.svg)")
+    cd.add_argument("--theme", choices=["auto", "light", "dark"], default="auto",
+                    help="auto follows the light or dark setting of the viewer (default)")
+    cd.add_argument("--title", help="the title on the card")
+    cd.add_argument("--host", action="append", help="only this host (more than one is permitted)")
+    cd.set_defaults(func=cmd_card)
 
     v = sub.add_parser("verify-prs", help="check the PRs on GitHub with the gh CLI")
     v.add_argument("--host", action="append")

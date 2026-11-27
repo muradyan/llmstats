@@ -1,18 +1,22 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "llmstats"
-version = "0.1.0"
-description = "Keep and combine your Claude Code stats from all hosts and accounts."
+version = "0.2.0"
+description = "Keep and combine your Claude Code stats from all your computers and accounts: merged PRs, active days, exact tokens, and an SVG card."
 readme = "README.md"
 requires-python = ">=3.9"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Arthur Muradyan" }]
+keywords = ["claude", "claude-code", "ai", "usage", "statistics", "tokens", "developer-tools"]
 classifiers = [
+  "Topic :: Software Development",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
-  "License :: OSI Approved :: MIT License",
   "Environment :: Console",
 ]
 dependencies = []

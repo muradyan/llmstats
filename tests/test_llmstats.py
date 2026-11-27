@@ -34,12 +34,13 @@ def _transcript(sid="s1", day="2026-11-20"):
     return [
         _user(sid + "-p1", day + "T10:00:00Z", sid, "add a checkout page"),
         # one API response, streamed as three lines that repeat the usage
-        _assistant(sid + "-msg_1", "req_1", day + "T10:00:05Z", sid, usage_first,
+        _assistant("msg_01" + sid, "req_1", day + "T10:00:05Z", sid, usage_first,
                    [{"type": "text", "text": "ok"}]),
-        _assistant(sid + "-msg_1", "req_1", day + "T10:00:06Z", sid, usage_final,
+        _assistant("msg_01" + sid, "req_1", day + "T10:00:06Z", sid, usage_final,
                    [{"type": "tool_use", "id": sid + "-toolu_1", "name": "Edit",
-                     "input": {"file_path": "/x/shop/app.py"}}]),
-        _assistant(sid + "-msg_1", "req_1", day + "T10:00:07Z", sid, usage_final,
+                     "input": {"file_path": "/x/shop/app.py", "old_string": "a\nb\n",
+                               "new_string": "a\nB\nc\n"}}]),
+        _assistant("msg_01" + sid, "req_1", day + "T10:00:07Z", sid, usage_final,
                    [{"type": "tool_use", "id": sid + "-toolu_2", "name": "Bash",
                      "input": {"command": "pytest -q && git commit -m 'add page'"}}]),
         _user(sid + "-r1", day + "T10:00:09Z", sid, [{"type": "tool_result", "tool_use_id": "toolu_2"}],
@@ -73,7 +74,9 @@ def test_parse_prompts_tools_prs():
     assert kinds["Bash"] == ["commit", "test"]
     assert [t[4] for t in data["tools"].values() if t[2] == "Edit"] == [".py"]
     assert list(data["prs"]) == ["https://github.com/dev/shop/pull/7"]
-    assert data["lines"]["s1"] == [40, 3]
+    edit = [t for t in data["tools"].values() if t[2] == "Edit"][0]
+    assert edit[5:7] == [2, 1]
+    assert data["sessions"]["s1"]["provider"] == "anthropic"
     assert data["owners"]["s1"] == "acc-1"
     assert data["sessions"]["s1"]["cwd"] == "/Users/dev/projects/shop"
 
@@ -139,6 +142,7 @@ def test_collect_keeps_deleted_transcripts_and_merges_stats(env):
     assert s["tokens"]["only_in_stats_cache_estimate"] == 4000
     assert s["outcomes"]["prs_worked_on"] == 1
     assert s["outcomes"]["commits"] == 2
+    assert (s["outcomes"]["lines_added"], s["outcomes"]["lines_removed"]) == (4, 2)
     assert s["period"]["from"] == "2026-06-01"
     assert s["hosts"][0]["cleanup_period_days"] == 30
     for render in (report.render_text, report.render_markdown, report.render_json):
@@ -200,3 +204,53 @@ def test_project_name():
     assert report.project_name("/Users/dev") == "~"
     assert report.project_name("/home/dev/api.0123456789abcdef") == "api"
     assert report.project_name(None) == "(unknown)"
+
+
+def test_line_changes_and_rewrites():
+    from llmstats.parse import line_changes, provider_of
+    assert line_changes("a\nb\nc\n", "a\nc\nd\n") == [1, 1]
+    recs = []
+    for i, content in enumerate(["x\ny\n", "x\nz\nw\n"]):
+        recs.append(_assistant("m%d" % i, "r%d" % i, "2026-11-20T10:00:0%dZ" % i, "s1",
+                               {"input_tokens": 1, "output_tokens": 1},
+                               [{"type": "tool_use", "id": "t%d" % i, "name": "Write",
+                                 "input": {"file_path": "/a.py", "content": content}}]))
+    data = parse_lines(_lines(recs))
+    assert [t[5:7] for t in data["tools"].values()] == [[2, 0], [2, 1]]
+    assert provider_of("msg_vrtx_01X") == "vertex"
+    assert provider_of("msg_bdrk_01X") == "bedrock"
+    assert provider_of("msg_011CgX") == "anthropic"
+    assert provider_of("3bcd0351-aaaa") is None
+
+
+def test_card_is_valid_svg(env):
+    import xml.etree.ElementTree as ET
+    from datetime import date
+    from llmstats.card import _short_tokens, render_card
+
+    _write_session(env, "s1", "2026-11-20")
+    archive.collect_local()
+    s = report.compute(store.load(), redact=True)
+    for theme in ("auto", "light", "dark"):
+        svg = render_card(s, theme=theme, today=date(2026, 11, 27))
+        root = ET.fromstring(svg)
+        assert root.tag.endswith("svg")
+        assert "2026-11-20: 5 min" in svg
+    assert _short_tokens(19.02e9) == "19B"
+    assert _short_tokens(4.56e6) == "4.6M"
+    assert _short_tokens(950) == "950"
+
+
+def test_schedule_time_parse():
+    from llmstats.schedule import _parse_time
+    assert _parse_time("09:30") == (9, 30)
+    with pytest.raises(RuntimeError):
+        _parse_time("25:00")
+
+
+def test_sync_without_remotes(env, capsys):
+    _write_session(env, "s1", "2026-11-20")
+    assert main(["sync", "--no-verify"]) == 0
+    assert "laptop: 1 transcripts found, 1 copied" in capsys.readouterr().out
+    assert main(["card", "-o", str(env / "card.svg")]) == 0
+    assert (env / "card.svg").read_text().startswith("<svg")

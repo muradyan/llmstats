@@ -33,10 +33,9 @@ class Dataset:
 
     def __init__(self) -> None:
         self.messages: Dict[str, list] = {}  # key -> [ep, model, sid, in, out, cr, cw, host]
-        self.tools: Dict[str, list] = {}  # id -> [ep, sid, name, kinds, ext, host]
+        self.tools: Dict[str, list] = {}  # id -> [ep, sid, name, kinds, ext, added, removed, host]
         self.prompts: Dict[str, list] = {}  # uuid -> [ep, sid, host]
         self.prs: Dict[str, dict] = {}
-        self.lines: Dict[str, list] = {}
         self.owners: Dict[str, str] = {}
         self.sessions: Dict[str, dict] = {}
         self.buckets: set = set()
@@ -63,9 +62,6 @@ class Dataset:
             old = self.prs.get(url)
             if old is None or (pr.get("ts") is not None and (old.get("ts") is None or pr["ts"] < old["ts"])):
                 self.prs[url] = dict(pr, host=host)
-        for sid, (a, r) in data["lines"].items():
-            cur = self.lines.get(sid, [0, 0])
-            self.lines[sid] = [max(cur[0], a), max(cur[1], r)]
         self.owners.update(data["owners"])
         for sid, s in data["sessions"].items():
             cur = self.sessions.get(sid)
@@ -74,7 +70,7 @@ class Dataset:
             else:
                 cur["first"] = min(cur["first"], s["first"])
                 cur["last"] = max(cur["last"], s["last"])
-                for f in ("cwd", "version", "entrypoint"):
+                for f in ("cwd", "version", "entrypoint", "provider"):
                     cur[f] = cur.get(f) or s.get(f)
             if not data["subagent"]:
                 cur["main"] = True

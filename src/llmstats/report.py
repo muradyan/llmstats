@@ -148,10 +148,13 @@ def compute(
     kinds: Counter = Counter()
     ext_counts: Counter = Counter()
     tool_calls = 0
-    for ep, sid, name, tkinds, ext, host in ds.tools.values():
+    added = removed = 0
+    for ep, sid, name, tkinds, ext, t_added, t_removed, host in ds.tools.values():
         if not ok(ep):
             continue
         tool_calls += 1
+        added += t_added
+        removed += t_removed
         tool_names[name] += 1
         for k in tkinds or []:
             kinds[k] += 1
@@ -180,16 +183,10 @@ def compute(
     checked = [u for u in pr_urls if u in vprs]
     merged_repos = {(ds.prs[u].get("repo") or "").lower() for u in merged}
 
-    # Lines changed (Claude Code's own count per session).
-    added = removed = 0
-    for sid in sessions_in:
-        a, r = ds.lines.get(sid, (0, 0))
-        added += a
-        removed += r
-
     # Provider accounts.
     accounts = {ds.owners[sid] for sid in sessions_in if sid in ds.owners}
     no_account = sum(1 for sid in sessions_in if sid not in ds.owners)
+    providers: Counter = Counter(ds.sessions[sid].get("provider") or "unknown" for sid in sessions_in)
 
     # Claude Code's stats-cache.json counts each streamed line of a response, so
     # its token numbers are too high. Measure the ratio on days that both sources
@@ -235,6 +232,7 @@ def compute(
 
     # Activity.
     bucket_days = set()
+    day_minutes: Counter = Counter()
     hours = [0] * 24
     weekdays = [0] * 7
     active_buckets = 0
@@ -245,6 +243,7 @@ def compute(
             continue
         active_buckets += 1
         bucket_days.add(d)
+        day_minutes[d] += 5
         lt = time.localtime(ep)
         hours[lt.tm_hour] += 1
         weekdays[lt.tm_wday] += 1
@@ -355,6 +354,8 @@ def compute(
             "hours_local": hours,
             "weekdays_local": weekdays,
             "top_tools": tool_names.most_common(8),
+            # minutes with activity per day; None = a day that only stats-cache.json knows
+            "daily_minutes": {d: (day_minutes[d] if d in day_minutes else None) for d in active_days},
         },
         "tokens": {
             "input": totals["input"],
@@ -371,7 +372,11 @@ def compute(
         "models": model_rows,
         "months": month_rows,
         "projects": project_rows,
-        "accounts": {"subscription_accounts": len(accounts), "sessions_without_account_record": no_account},
+        "accounts": {
+            "subscription_accounts": len(accounts),
+            "sessions_without_account_record": no_account,
+            "providers": dict(providers.most_common()),
+        },
     }
 
 
@@ -440,7 +445,8 @@ def _outcome_lines(s: Dict[str, Any]) -> List[List[str]]:
     rows.append(["Commits", fmt_n(o["commits"])])
     rows.append(["Projects", "%s (%s with 3+ active days)" % (fmt_n(o["projects"]), fmt_n(o["projects_3plus_days"]))])
     if o["lines_added"] or o["lines_removed"]:
-        rows.append(["Lines changed", "+%s / -%s" % (fmt_n(o["lines_added"]), fmt_n(o["lines_removed"]))])
+        rows.append(["Lines changed", "+%s / -%s (Edit and Write tool calls)"
+                     % (fmt_n(o["lines_added"]), fmt_n(o["lines_removed"]))])
     if o["languages"]:
         rows.append(["Languages", ", ".join("%s %d%%" % (k, round(p)) for k, _n, p in o["languages"][:6])])
     return rows
@@ -532,10 +538,13 @@ def _notes(s) -> List[str]:
             "(from %s)." % (p.get("transcripts_from") or "-")
         )
     acc = s["accounts"]
+    prov = acc.get("providers") or {}
+    names = {"anthropic": "Anthropic", "vertex": "Google Vertex AI", "bedrock": "Amazon Bedrock", "unknown": "unknown"}
     notes.append(
-        "Provider accounts: %d subscription account(s); %s sessions have no account record "
-        "(API key, cloud provider or an old Claude Code version)."
-        % (acc["subscription_accounts"], fmt_n(acc["sessions_without_account_record"]))
+        "API providers by session: %s. Accounts: %d Claude account(s); %s sessions have no account record "
+        "(older Claude Code versions and some providers do not write it)."
+        % (", ".join("%s %s" % (names.get(k, k), fmt_n(v)) for k, v in prov.items()) or "-",
+           acc["subscription_accounts"], fmt_n(acc["sessions_without_account_record"]))
     )
     return notes
 
