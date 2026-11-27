@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "llmstats"
+version = "0.1.0"
+description = "Keep and combine your Claude Code stats from all hosts and accounts."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Arthur Muradyan" }]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Environment :: Console",
+]
+dependencies = []
+
+[project.scripts]
+llmstats = "llmstats.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/muradyan/llmstats"
+
+[tool.setuptools.packages.find]
+where = ["src"]

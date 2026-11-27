@@ -1,0 +1,202 @@
+import json
+import time
+
+import pytest
+
+from llmstats import archive, hook, paths, report, store
+from llmstats.cli import main
+from llmstats.parse import classify_command, parse_lines
+
+
+def _assistant(mid, req, ts, sid, usage, content=None, model="claude-opus-5-5"):
+    return {
+        "type": "assistant",
+        "sessionId": sid,
+        "timestamp": ts,
+        "requestId": req,
+        "cwd": "/Users/dev/projects/shop",
+        "uuid": "u-" + mid + "-" + str(len(json.dumps(content or []))),
+        "message": {"id": mid, "model": model, "usage": usage, "content": content or []},
+    }
+
+
+def _user(uuid, ts, sid, content, **extra):
+    rec = {"type": "user", "sessionId": sid, "timestamp": ts, "uuid": uuid,
+           "cwd": "/Users/dev/projects/shop", "message": {"role": "user", "content": content}}
+    rec.update(extra)
+    return rec
+
+
+def _transcript(sid="s1", day="2026-11-20"):
+    usage_first = {"input_tokens": 10, "output_tokens": 1, "cache_read_input_tokens": 1000,
+                   "cache_creation_input_tokens": 100}
+    usage_final = dict(usage_first, output_tokens=500)
+    return [
+        _user(sid + "-p1", day + "T10:00:00Z", sid, "add a checkout page"),
+        # one API response, streamed as three lines that repeat the usage
+        _assistant(sid + "-msg_1", "req_1", day + "T10:00:05Z", sid, usage_first,
+                   [{"type": "text", "text": "ok"}]),
+        _assistant(sid + "-msg_1", "req_1", day + "T10:00:06Z", sid, usage_final,
+                   [{"type": "tool_use", "id": sid + "-toolu_1", "name": "Edit",
+                     "input": {"file_path": "/x/shop/app.py"}}]),
+        _assistant(sid + "-msg_1", "req_1", day + "T10:00:07Z", sid, usage_final,
+                   [{"type": "tool_use", "id": sid + "-toolu_2", "name": "Bash",
+                     "input": {"command": "pytest -q && git commit -m 'add page'"}}]),
+        _user(sid + "-r1", day + "T10:00:09Z", sid, [{"type": "tool_result", "tool_use_id": "toolu_2"}],
+              toolUseResult={"stdout": "ok"}),
+        _user(sid + "-m1", day + "T10:00:10Z", sid, "<local-command-stdout>x</local-command-stdout>"),
+        {"type": "pr-link", "sessionId": sid, "timestamp": day + "T10:05:00Z",
+         "prNumber": 7, "prRepository": "dev/shop", "prUrl": "https://github.com/dev/shop/pull/7"},
+        {"type": "pr-link", "sessionId": sid, "timestamp": day + "T10:06:00Z",
+         "prNumber": 7, "prRepository": "dev/shop", "prUrl": "https://github.com/dev/shop/pull/7"},
+        {"type": "cost-state", "sessionId": sid, "totalLinesAdded": 40, "totalLinesRemoved": 3},
+        {"type": "session-owner", "sessionId": sid, "accountUuid": "acc-1"},
+        "not json at all",
+    ]
+
+
+def _lines(records):
+    return [r if isinstance(r, str) else json.dumps(r) for r in records]
+
+
+def test_parse_keeps_each_response_once_with_final_usage():
+    data = parse_lines(_lines(_transcript()))
+    assert len(data["messages"]) == 1
+    (ep, model, sid, i, o, cr, cw) = next(iter(data["messages"].values()))
+    assert (model, sid, i, o, cr, cw) == ("claude-opus-5-5", "s1", 10, 500, 1000, 100)
+
+
+def test_parse_prompts_tools_prs():
+    data = parse_lines(_lines(_transcript()))
+    assert list(data["prompts"]) == ["s1-p1"]  # no tool results, no command output
+    kinds = {t[2]: t[3] for t in data["tools"].values()}
+    assert kinds["Bash"] == ["commit", "test"]
+    assert [t[4] for t in data["tools"].values() if t[2] == "Edit"] == [".py"]
+    assert list(data["prs"]) == ["https://github.com/dev/shop/pull/7"]
+    assert data["lines"]["s1"] == [40, 3]
+    assert data["owners"]["s1"] == "acc-1"
+    assert data["sessions"]["s1"]["cwd"] == "/Users/dev/projects/shop"
+
+
+@pytest.mark.parametrize(
+    "cmd,kinds",
+    [
+        ("git -C /repo commit -m x", ["commit"]),
+        ("gh pr create --fill", ["pr_create"]),
+        ("cd app && npm run test", ["test"]),
+        ("cargo test --all", ["test"]),
+        ("git status", []),
+        ("pip install pytest-cov", []),
+    ],
+)
+def test_classify_command(cmd, kinds):
+    assert classify_command(cmd) == kinds
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    claude = tmp_path / "claude"
+    (claude / "projects" / "-Users-dev-shop").mkdir(parents=True)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude))
+    monkeypatch.setenv("LLMSTATS_HOME", str(tmp_path / "llmstats"))
+    paths.save_config({"host": "laptop"})
+    return claude
+
+
+def _write_session(claude, sid, day, rel_dir="-Users-dev-shop"):
+    path = claude / "projects" / rel_dir / (sid + ".jsonl")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(_lines(_transcript(sid, day))) + "\n")
+    return path
+
+
+def test_collect_keeps_deleted_transcripts_and_merges_stats(env):
+    p1 = _write_session(env, "s1", "2026-11-20")
+    _write_session(env, "s2", "2026-11-21")
+    (env / "stats-cache.json").write_text(json.dumps({
+        "lastComputedDate": "2026-11-21",
+        "dailyActivity": [{"date": "2026-06-01", "messageCount": 9, "sessionCount": 2, "toolCallCount": 4}],
+        "dailyModelTokens": [
+            {"date": "2026-06-01", "tokensByModel": {"claude-opus-5-5": 4000}},
+            {"date": "2026-11-20", "tokensByModel": {"claude-opus-5-5": 3220}},  # 2x the exact 1610
+            {"date": "2026-11-21", "tokensByModel": {"claude-opus-5-5": 3220}},
+        ],
+    }))
+    (env / "settings.json").write_text(json.dumps({"cleanupPeriodDays": 30}))
+
+    res = archive.collect_local()
+    assert (res["copied"], res["archived"]) == (2, 2)
+    assert archive.collect_local()["copied"] == 0  # nothing changed
+
+    p1.unlink()  # Claude Code deletes an old transcript
+    assert archive.collect_local()["archived"] == 2
+
+    ds = store.load()
+    s = report.compute(ds)
+    assert s["activity"]["sessions"] == 2 + 2  # two exact + two from the stats history
+    assert s["tokens"]["total"] == 2 * 1610
+    assert s["tokens"]["stats_cache_overcount"] is None  # under 1M tokens a day: no ratio
+    assert s["tokens"]["only_in_stats_cache_estimate"] == 4000
+    assert s["outcomes"]["prs_worked_on"] == 1
+    assert s["outcomes"]["commits"] == 2
+    assert s["period"]["from"] == "2026-06-01"
+    assert s["hosts"][0]["cleanup_period_days"] == 30
+    for render in (report.render_text, report.render_markdown, report.render_json):
+        assert "laptop" in render(s)
+
+
+def test_redact_hides_project_names(env):
+    _write_session(env, "s1", "2026-11-20")
+    archive.collect_local()
+    s = report.compute(store.load(), redact=True)
+    text = report.render_text(s) + report.render_markdown(s) + report.render_json(s)
+    assert "shop" not in text.replace("dev/shop", "")
+    assert s["projects"][0]["project"] == "project-01"
+
+
+def test_same_session_on_two_hosts_counts_once(env):
+    _write_session(env, "s1", "2026-11-20")
+    archive.collect_local()
+    other = paths.host_dir("server") / "projects" / "-Users-dev-shop" / "s1.jsonl.gz"
+    other.parent.mkdir(parents=True)
+    src = paths.host_dir("laptop") / "projects" / "-Users-dev-shop" / "s1.jsonl.gz"
+    other.write_bytes(src.read_bytes())
+    s = report.compute(store.load())
+    assert s["activity"]["sessions"] == 1
+    assert s["tokens"]["total"] == 1610
+
+
+def test_hook_install_and_uninstall_keep_other_settings(env):
+    (env / "settings.json").write_text(json.dumps({"model": "opus", "hooks": {"Stop": [{"hooks": []}]}}))
+    assert hook.install().startswith("installed")
+    assert hook.install() == "already installed"
+    data = json.loads((env / "settings.json").read_text())
+    assert data["model"] == "opus" and "Stop" in data["hooks"]
+    assert "llmstats collect" in data["hooks"]["SessionEnd"][0]["hooks"][0]["command"]
+    assert hook.uninstall() == "removed"
+    data = json.loads((env / "settings.json").read_text())
+    assert "SessionEnd" not in data["hooks"] and data["model"] == "opus"
+
+
+def test_hook_refuses_invalid_settings(env):
+    (env / "settings.json").write_text("{not json")
+    with pytest.raises(RuntimeError):
+        hook.install()
+    assert (env / "settings.json").read_text() == "{not json"
+
+
+def test_cli_end_to_end(env, capsys):
+    _write_session(env, "s1", time.strftime("%Y-%m-%d"))
+    assert main(["collect"]) == 0
+    assert main(["report", "--format", "md"]) == 0
+    out = capsys.readouterr().out
+    assert "### Outcomes" in out and "laptop" in out
+    assert main(["status"]) == 0
+
+
+def test_project_name():
+    assert report.project_name("/Users/dev/shop") == "shop"
+    assert report.project_name("/Users/dev/shop/.claude/worktrees/feature-x") == "shop"
+    assert report.project_name("/Users/dev") == "~"
+    assert report.project_name("/home/dev/api.0123456789abcdef") == "api"
+    assert report.project_name(None) == "(unknown)"
