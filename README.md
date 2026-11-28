@@ -1,5 +1,8 @@
 # tokstats
 
+[![PyPI](https://img.shields.io/pypi/v/tokstats)](https://pypi.org/project/tokstats/)
+[![tests](https://github.com/muradyan/tokstats/actions/workflows/test.yml/badge.svg)](https://github.com/muradyan/tokstats/actions/workflows/test.yml)
+
 Keep and combine your Claude Code stats from all your computers and accounts.
 
 Claude Code keeps its usage stats on each computer only, and it deletes session
@@ -100,12 +103,14 @@ Other formats: `--format md` (Markdown, for a CV or a GitHub profile) and
 ## Install
 
 ```sh
-pipx install git+https://github.com/muradyan/tokstats
+pipx install tokstats
 # or
-uv tool install git+https://github.com/muradyan/tokstats
+uv tool install tokstats
 # or
-pip install --user git+https://github.com/muradyan/tokstats
+pip install --user tokstats
 ```
+
+To install the latest code from GitHub, use `pipx install git+https://github.com/muradyan/tokstats`.
 
 ## Quick start
 
