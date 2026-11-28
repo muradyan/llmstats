@@ -52,7 +52,7 @@ def _query(batch: List[Tuple[str, Tuple[str, str, int]]]) -> str:
 
 
 def verify(urls: Iterable[str], force: bool = False) -> Dict[str, Any]:
-    """Check the PRs on GitHub and store the result in ``~/.llmstats/prs.json``."""
+    """Check the PRs on GitHub and store the result in ``~/.tokstats/prs.json``."""
     store_path = paths.home() / "prs.json"
     store = paths.read_json(store_path, {})
     login = viewer_login()

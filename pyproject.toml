@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "llmstats"
+name = "tokstats"
 version = "0.2.0"
 description = "Keep and combine your Claude Code stats from all your computers and accounts: merged PRs, active days, exact tokens, and an SVG card."
 readme = "README.md"
@@ -22,10 +22,10 @@ classifiers = [
 dependencies = []
 
 [project.scripts]
-llmstats = "llmstats.cli:main"
+tokstats = "tokstats.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/muradyan/llmstats"
+Homepage = "https://github.com/muradyan/tokstats"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -3,9 +3,9 @@ import time
 
 import pytest
 
-from llmstats import archive, hook, paths, report, store
-from llmstats.cli import main
-from llmstats.parse import classify_command, parse_lines
+from tokstats import archive, hook, paths, report, store
+from tokstats.cli import main
+from tokstats.parse import classify_command, parse_lines
 
 
 def _assistant(mid, req, ts, sid, usage, content=None, model="claude-opus-5-5"):
@@ -101,7 +101,7 @@ def env(tmp_path, monkeypatch):
     claude = tmp_path / "claude"
     (claude / "projects" / "-Users-dev-shop").mkdir(parents=True)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude))
-    monkeypatch.setenv("LLMSTATS_HOME", str(tmp_path / "llmstats"))
+    monkeypatch.setenv("TOKSTATS_HOME", str(tmp_path / "tokstats"))
     paths.save_config({"host": "laptop"})
     return claude
 
@@ -176,7 +176,7 @@ def test_hook_install_and_uninstall_keep_other_settings(env):
     assert hook.install() == "already installed"
     data = json.loads((env / "settings.json").read_text())
     assert data["model"] == "opus" and "Stop" in data["hooks"]
-    assert "llmstats collect" in data["hooks"]["SessionEnd"][0]["hooks"][0]["command"]
+    assert "tokstats collect" in data["hooks"]["SessionEnd"][0]["hooks"][0]["command"]
     assert hook.uninstall() == "removed"
     data = json.loads((env / "settings.json").read_text())
     assert "SessionEnd" not in data["hooks"] and data["model"] == "opus"
@@ -207,7 +207,7 @@ def test_project_name():
 
 
 def test_line_changes_and_rewrites():
-    from llmstats.parse import line_changes, provider_of
+    from tokstats.parse import line_changes, provider_of
     assert line_changes("a\nb\nc\n", "a\nc\nd\n") == [1, 1]
     recs = []
     for i, content in enumerate(["x\ny\n", "x\nz\nw\n"]):
@@ -226,7 +226,7 @@ def test_line_changes_and_rewrites():
 def test_card_is_valid_svg(env):
     import xml.etree.ElementTree as ET
     from datetime import date
-    from llmstats.card import _short_tokens, render_card
+    from tokstats.card import _short_tokens, render_card
 
     _write_session(env, "s1", "2026-11-20")
     archive.collect_local()
@@ -242,7 +242,7 @@ def test_card_is_valid_svg(env):
 
 
 def test_schedule_time_parse():
-    from llmstats.schedule import _parse_time
+    from tokstats.schedule import _parse_time
     assert _parse_time("09:30") == (9, 30)
     with pytest.raises(RuntimeError):
         _parse_time("25:00")

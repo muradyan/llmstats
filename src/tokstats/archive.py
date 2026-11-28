@@ -1,11 +1,11 @@
-"""Copy Claude Code transcripts into the llmstats archive.
+"""Copy Claude Code transcripts into the tokstats archive.
 
 The archive keeps a gzip copy of every transcript, for each host:
 
-    ~/.llmstats/archive/<host>/projects/<project>/<session>.jsonl.gz
-    ~/.llmstats/archive/<host>/manifest.json       sizes of the copied files
-    ~/.llmstats/archive/<host>/stats-history.json  daily rows of stats-cache.json, merged
-    ~/.llmstats/archive/<host>/host.json           settings and the time of the last copy
+    ~/.tokstats/archive/<host>/projects/<project>/<session>.jsonl.gz
+    ~/.tokstats/archive/<host>/manifest.json       sizes of the copied files
+    ~/.tokstats/archive/<host>/stats-history.json  daily rows of stats-cache.json, merged
+    ~/.tokstats/archive/<host>/host.json           settings and the time of the last copy
 
 The archive only adds and updates files. When Claude Code deletes an old
 transcript, the archived copy stays.
@@ -164,7 +164,7 @@ def collect_local(host: Optional[str] = None) -> Dict[str, Any]:
 # ---------------------------------------------------------------- remote host over SSH
 
 _REMOTE_DIR = 'cd "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" || exit 3'
-_MARK = "__LLMSTATS_SECTION__"
+_MARK = "__TOKSTATS_SECTION__"
 
 
 def _ssh(ssh_host: str, command: str, stdin: Optional[bytes] = None, timeout: int = 120) -> bytes:

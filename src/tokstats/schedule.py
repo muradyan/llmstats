@@ -1,4 +1,4 @@
-"""Run ``llmstats sync`` once a day: launchd on macOS, cron on Linux."""
+"""Run ``tokstats sync`` once a day: launchd on macOS, cron on Linux."""
 
 from __future__ import annotations
 
@@ -12,15 +12,15 @@ from typing import List, Tuple
 
 from . import paths
 
-LABEL = "io.github.llmstats.sync"
-CRON_MARK = "# llmstats sync"
+LABEL = "io.github.tokstats.sync"
+CRON_MARK = "# tokstats sync"
 
 
 def sync_command() -> List[str]:
-    exe = shutil.which("llmstats")
+    exe = shutil.which("tokstats")
     if exe:
         return [exe, "sync"]
-    return [sys.executable, "-m", "llmstats", "sync"]
+    return [sys.executable, "-m", "tokstats", "sync"]
 
 
 def log_path() -> Path:

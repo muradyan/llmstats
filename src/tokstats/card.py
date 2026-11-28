@@ -188,8 +188,8 @@ def render_card(s: Dict[str, Any], theme: str = "auto", title: Optional[str] = N
             add('<text x="%.1f" y="%d" font-size="12" class="t">%s</text>' % (x + 13, by + 29, escape(label)))
             x += 13 + 7.2 * len(label) + 18
 
-    add('<text x="%d" y="%d" font-size="10" class="m">llmstats · tokens counted once per API response'
-        '%s · github.com/muradyan/llmstats</text>'
+    add('<text x="%d" y="%d" font-size="10" class="m">tokstats · tokens counted once per API response'
+        '%s · github.com/muradyan/tokstats</text>'
         % (PAD, height - 14, " · PRs verified on GitHub" if o.get("merged_prs_verified") is not None else ""))
     add("</svg>")
     return "\n".join(out) + "\n"

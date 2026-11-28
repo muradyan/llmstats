@@ -315,7 +315,7 @@ def compute(
     detail_days = sorted(set(d for c in exact_by_host_day.values() for d in c if _in_range(d, since, until)))
     return {
         "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-        "tool": "llmstats",
+        "tool": "tokstats",
         "sources": ["claude-code"],
         "redacted": redact,
         "period": {
@@ -524,7 +524,7 @@ def _notes(s) -> List[str]:
     if t["days_only_in_stats_cache"]:
         if t["stats_cache_overcount"]:
             how = ("stats-cache.json counts each streamed line of a response; on %d days that both sources know, "
-                   "it shows %.2fx the real tokens (median), so llmstats divides by %.2f"
+                   "it shows %.2fx the real tokens (median), so tokstats divides by %.2f"
                    % (t["stats_cache_overcount_days"], t["stats_cache_overcount"], t["stats_cache_overcount"]))
         else:
             how = "stats-cache.json counts each streamed line of a response, so this number is too high"
@@ -553,7 +553,7 @@ HOURS_AXIS = "0     6     12    18   23"
 
 
 def render_text(s: Dict[str, Any]) -> str:
-    out = ["llmstats · " + _header(s), ""]
+    out = ["tokstats · " + _header(s), ""]
     out.append("OUTCOMES")
     out += _table(["", ""], _outcome_lines(s), set())[1:]
     out += ["", "ACTIVITY"]
@@ -575,7 +575,7 @@ def render_text(s: Dict[str, Any]) -> str:
 
 
 def render_markdown(s: Dict[str, Any]) -> str:
-    out = ["## llmstats report", "", _header(s), "", "### Outcomes", ""]
+    out = ["## tokstats report", "", _header(s), "", "### Outcomes", ""]
     out += _md_table(["", ""], _outcome_lines(s), set())
     out += ["", "### Activity", ""]
     out += _md_table(["", ""], _activity_lines(s), set())

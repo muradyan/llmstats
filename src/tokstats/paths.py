@@ -1,4 +1,4 @@
-"""Locations of the llmstats data and the Claude Code data."""
+"""Locations of the tokstats data and the Claude Code data."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from typing import Any, Dict
 
 
 def home() -> Path:
-    """The llmstats data folder (default ``~/.llmstats``)."""
-    return Path(os.environ.get("LLMSTATS_HOME", "~/.llmstats")).expanduser()
+    """The tokstats data folder (default ``~/.tokstats``)."""
+    return Path(os.environ.get("TOKSTATS_HOME", "~/.tokstats")).expanduser()
 
 
 def claude_dir() -> Path:

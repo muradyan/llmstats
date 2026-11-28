@@ -1,4 +1,4 @@
-"""The ``llmstats`` command."""
+"""The ``tokstats`` command."""
 
 from __future__ import annotations
 
@@ -97,11 +97,11 @@ def cmd_remote(args) -> int:
         cfg["remotes"] = [r for r in cfg.get("remotes", []) if r.get("ssh") != args.ssh_host]
         paths.save_config(cfg)
         print("removed" if len(cfg["remotes"]) < before else "not found")
-        print("The archive of this host stays. `llmstats report --host` can still show it.")
+        print("The archive of this host stays. `tokstats report --host` can still show it.")
         return 0
     remotes = _remotes()
     if not remotes:
-        print("No remote hosts. `llmstats pull SSH_HOST` adds one.")
+        print("No remote hosts. `tokstats pull SSH_HOST` adds one.")
     for r in remotes:
         print("%s (ssh %s)" % (r.get("name"), r["ssh"]))
     return 0
@@ -120,7 +120,7 @@ def cmd_schedule(args) -> int:
 def cmd_report(args) -> int:
     ds = store.load(args.host or None)
     if not ds.hosts:
-        print("The archive is empty. Run `llmstats collect` first.", file=sys.stderr)
+        print("The archive is empty. Run `tokstats collect` first.", file=sys.stderr)
         return 1
     since = args.since or (report.default_since(args.days) if args.days else None)
     summary = report.compute(ds, since=since, until=args.until, redact=args.redact, top_projects=args.top)
@@ -140,7 +140,7 @@ def cmd_card(args) -> int:
 
     ds = store.load(args.host or None)
     if not ds.hosts:
-        print("The archive is empty. Run `llmstats collect` first.", file=sys.stderr)
+        print("The archive is empty. Run `tokstats collect` first.", file=sys.stderr)
         return 1
     summary = report.compute(ds, redact=True)
     svg = render_card(summary, theme=args.theme, title=args.title)
@@ -177,7 +177,7 @@ def cmd_hook(args) -> int:
 def cmd_status(args) -> int:
     hosts = paths.list_hosts()
     local = paths.local_host_name()
-    print("llmstats %s · data in %s · this host: %s" % (__version__, paths.home(), local))
+    print("tokstats %s · data in %s · this host: %s" % (__version__, paths.home(), local))
     print("SessionEnd hook on this host: %s" % ("installed" if hook.installed() else "not installed"))
     try:
         print("Daily sync: %s" % schedule.status())
@@ -186,7 +186,7 @@ def cmd_status(args) -> int:
     if _remotes():
         print("Remote hosts: %s" % ", ".join("%s (ssh %s)" % (r.get("name"), r["ssh"]) for r in _remotes()))
     if not hosts:
-        print("The archive is empty. Run `llmstats collect` first.")
+        print("The archive is empty. Run `tokstats collect` first.")
         return 0
     warnings: List[str] = []
     print()
@@ -220,10 +220,10 @@ def cmd_status(args) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="llmstats",
+        prog="tokstats",
         description="Keep and combine your Claude Code stats from all hosts and accounts.",
     )
-    p.add_argument("--version", action="version", version="llmstats " + __version__)
+    p.add_argument("--version", action="version", version="tokstats " + __version__)
     sub = p.add_subparsers(dest="command", required=True)
 
     c = sub.add_parser("collect", help="copy the transcripts of this host into the archive")
@@ -245,7 +245,7 @@ def build_parser() -> argparse.ArgumentParser:
     rm.add_argument("ssh_host", nargs="?")
     rm.set_defaults(func=cmd_remote)
 
-    sc = sub.add_parser("schedule", help="run `llmstats sync` every day (launchd on macOS, cron on Linux)")
+    sc = sub.add_parser("schedule", help="run `tokstats sync` every day (launchd on macOS, cron on Linux)")
     sc.add_argument("action", choices=["install", "uninstall", "status"])
     sc.add_argument("--at", default="12:00", help="the time of day, HH:MM (default 12:00)")
     sc.set_defaults(func=cmd_schedule)
@@ -262,7 +262,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.set_defaults(func=cmd_report)
 
     cd = sub.add_parser("card", help="write an SVG card for a GitHub profile README or a CV")
-    cd.add_argument("--output", "-o", default="llmstats-card.svg", help="the SVG file (default llmstats-card.svg)")
+    cd.add_argument("--output", "-o", default="tokstats-card.svg", help="the SVG file (default tokstats-card.svg)")
     cd.add_argument("--theme", choices=["auto", "light", "dark"], default="auto",
                     help="auto follows the light or dark setting of the viewer (default)")
     cd.add_argument("--title", help="the title on the card")
@@ -274,7 +274,7 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--force", action="store_true", help="check all PRs again")
     v.set_defaults(func=cmd_verify_prs)
 
-    h = sub.add_parser("hook", help="run `llmstats collect` after each Claude Code session")
+    h = sub.add_parser("hook", help="run `tokstats collect` after each Claude Code session")
     h.add_argument("action", choices=["install", "uninstall", "status"])
     h.set_defaults(func=cmd_hook)
 
@@ -288,7 +288,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         return args.func(args) or 0
     except RuntimeError as exc:
-        print("llmstats: %s" % exc, file=sys.stderr)
+        print("tokstats: %s" % exc, file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 130

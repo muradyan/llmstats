@@ -1,4 +1,4 @@
-"""Add or remove the Claude Code SessionEnd hook that runs ``llmstats collect``."""
+"""Add or remove the Claude Code SessionEnd hook that runs ``tokstats collect``."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from typing import Any, Dict, List
 
 from . import paths
 
-MARK = "llmstats collect"
+MARK = "tokstats collect"
 
 
 def settings_path() -> Path:
@@ -19,10 +19,10 @@ def settings_path() -> Path:
 
 
 def hook_command() -> str:
-    exe = shutil.which("llmstats")
+    exe = shutil.which("tokstats")
     if exe:
         return "%s collect --quiet" % shlex.quote(exe)
-    return "%s -m llmstats collect --quiet" % shlex.quote(sys.executable)
+    return "%s -m tokstats collect --quiet" % shlex.quote(sys.executable)
 
 
 def _load() -> Dict[str, Any]:
@@ -35,16 +35,16 @@ def _load() -> Dict[str, Any]:
     try:
         data = json.loads(text)
     except ValueError:
-        raise RuntimeError("%s is not valid JSON; llmstats does not change it" % path)
+        raise RuntimeError("%s is not valid JSON; tokstats does not change it" % path)
     if not isinstance(data, dict):
-        raise RuntimeError("%s does not hold a JSON object; llmstats does not change it" % path)
+        raise RuntimeError("%s does not hold a JSON object; tokstats does not change it" % path)
     return data
 
 
 def _save(data: Dict[str, Any]) -> None:
     path = settings_path()
     if path.exists():
-        shutil.copy2(path, path.with_name(path.name + ".llmstats-backup"))
+        shutil.copy2(path, path.with_name(path.name + ".tokstats-backup"))
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
