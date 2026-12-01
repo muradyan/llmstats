@@ -4,3 +4,10 @@ __pycache__/
 build/
 dist/
 .pytest_cache/
+
+# secrets
+*.key
+.dev.vars
+.env
+node_modules/
+.wrangler/
