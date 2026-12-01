@@ -153,6 +153,30 @@ tokstats does not have to be installed there. Run `pull` at least every 3 weeks,
 or set `"cleanupPeriodDays"` higher in `~/.claude/settings.json` on that
 computer. `tokstats status` warns you when a host is close to the cleanup.
 
+## Your page on tokstats.dev (optional)
+
+[tokstats.dev](https://tokstats.dev) gives you a public page and a card URL for
+a CV or a profile. It is optional; everything above works with no server.
+
+```sh
+tokstats link             # prove your GitHub account with gh, then upload the day rows
+tokstats publish          # make https://tokstats.dev/u/<login> public
+```
+
+- `link` uses the `gh` CLI. It makes a secret gist with a one-time code, the
+  server checks that the gist is yours, and tokstats deletes the gist.
+- Link one computer: the one that runs `sync`. It uploads the rows of all hosts
+  in its archive. `sync` uploads the changed days after each run.
+- The upload is one row for each host and day: token counts per model, active
+  5-minute slots, counts, languages and PR URLs. Never prompts, code, file paths
+  or project names. `tokstats upload --dry-run` prints the exact rows.
+- The server checks each PR on GitHub with its own token. A PR counts as merged
+  only when it is merged and you are the author. All other numbers are
+  self-reported, and the page says so.
+- PRs in private repositories cannot be checked by the server yet. The page
+  shows them as "not readable", and they do not count as merged.
+- `tokstats unlink --delete` deletes all your data on the server.
+
 ## Commands
 
 | Command | What it does |
@@ -168,6 +192,11 @@ computer. `tokstats status` warns you when a host is close to the cleanup.
 | `tokstats verify-prs [--force]` | Check each PR on GitHub: merged or not, and the author. Needs `gh auth login`. |
 | `tokstats hook install\|uninstall\|status` | Add or remove the `SessionEnd` hook in `~/.claude/settings.json` (a backup is kept). |
 | `tokstats status` | Show the archive size, the last copy and the cleanup period of each host. |
+| `tokstats link [--host-name NAME]` | Link this computer to your page on tokstats.dev, and upload all day rows. Needs `gh`. |
+| `tokstats upload [--dry-run] [--all]` | Send the changed day rows to tokstats.dev (`sync` does this). `--dry-run` prints them. |
+| `tokstats publish [--private]` | Make your page public (or private again). |
+| `tokstats account` | Show what tokstats.dev has for you: hosts, days, PR checks. |
+| `tokstats unlink [--delete]` | Remove the link of this computer; `--delete` also deletes all your data on the server. |
 
 ## What the report counts
 
@@ -218,8 +247,9 @@ Claude Code folder is not `~/.claude`.
 ## Privacy
 
 - tokstats reads your local files and the files that you pull through SSH.
-- It sends nothing to any server. `verify-prs` sends only PR numbers and
-  repository names to GitHub, through your own `gh` login.
+- It sends nothing to any server unless you run `tokstats link`. Then it sends
+  the day rows described above to tokstats.dev. `verify-prs` sends only PR
+  numbers and repository names to GitHub, through your own `gh` login.
 - The report shows no prompts, no code and no file paths. `--redact` also hides
   the project names. The report shows the GitHub login of verified PRs.
 
@@ -246,16 +276,16 @@ Other tools cover parts of this. Use the one that fits:
 
 What tokstats adds: an archive of the raw transcripts that the 30-day cleanup
 cannot delete, hosts combined through plain SSH, merged PRs verified on GitHub,
-and a card that shows outcomes, not only tokens. It needs no server and no
+and a card that shows outcomes, not only tokens. The CLI needs no server and no
 dependencies.
 
 ## Roadmap
 
-1. **v0 (this version):** a local CLI. It combines hosts through SSH, keeps an
-   archive, writes the report and the card, and syncs every day.
-2. **v1:** an optional server with GitHub sign-in, a host link for each computer,
-   verified PRs, and a public profile page and SVG badge for a CV or a README.
-   Only summaries go to the server, never transcripts.
+1. **v0:** a local CLI. It combines hosts through SSH, keeps an archive, writes
+   the report and the card, and syncs every day.
+2. **v1 (this version, first release):** tokstats.dev, an optional server with
+   a public page, a card URL and PRs verified by the server. Next: PRs in
+   private repositories through a GitHub App, and a web settings page.
 3. **v2:** more AI tools: Codex CLI, Gemini CLI, Cursor and other editors.
 
 ## Development
@@ -263,6 +293,13 @@ dependencies.
 ```sh
 python3 -m venv .venv && .venv/bin/pip install -e . pytest
 .venv/bin/pytest -q
+```
+
+The server is in `server/` (TypeScript, Cloudflare Workers and D1, Node.js 22 or later):
+
+```sh
+cd server && npm install
+npm test                  # unit tests and an end-to-end test with wrangler dev and a fake GitHub API
 ```
 
 ## License
