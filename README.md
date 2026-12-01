@@ -137,9 +137,16 @@ tokstats schedule install             # every day: collect, pull all remote host
 tokstats status                       # the archive of each host, and the data at risk
 ```
 
-To show the card on your GitHub profile, commit `card.svg` to your profile
-repository (`<user>/<user>`) and add `<img src="card.svg" width="720">` to its
-README. The card follows the light or dark setting of the viewer.
+To show the card on your GitHub profile and keep it current:
+
+```sh
+tokstats card --push                  # writes tokstats-card.svg to your profile repo <user>/<user>
+```
+
+The command uses the `gh` CLI and prints the line to add to the README of your
+profile repository. After that, `tokstats sync` (and the daily schedule) pushes
+a new card when the numbers change. `tokstats card --push-stop` stops it.
+The card follows the light or dark setting of the viewer.
 
 `pull` needs only SSH access (key-based) and `tar` on the remote computer.
 tokstats does not have to be installed there. Run `pull` at least every 3 weeks,
@@ -156,6 +163,7 @@ computer. `tokstats status` warns you when a host is close to the cleanup.
 | `tokstats schedule install\|uninstall\|status [--at HH:MM]` | Run `sync` every day: `launchd` on macOS, `cron` on Linux. The log is `~/.tokstats/sync.log`. |
 | `tokstats remote list\|remove [SSH_HOST]` | Show or forget the remote hosts of `sync`. The archive of a forgotten host stays. |
 | `tokstats card [-o FILE] [--theme auto\|light\|dark] [--title TEXT]` | Write the SVG card. |
+| `tokstats card --push [OWNER/REPO] [--push-path FILE]` | Write the card to a GitHub repository (default: your profile repo), and let `sync` update it. `--push-stop` stops it. |
 | `tokstats report [--format text\|md\|json] [--days N] [--since D] [--until D] [--host H] [--redact] [-o FILE]` | Show the combined report. |
 | `tokstats verify-prs [--force]` | Check each PR on GitHub: merged or not, and the author. Needs `gh auth login`. |
 | `tokstats hook install\|uninstall\|status` | Add or remove the `SessionEnd` hook in `~/.claude/settings.json` (a backup is kept). |

@@ -293,3 +293,32 @@ def test_sync_without_remotes(env, capsys):
     assert "laptop: 1 transcripts found, 1 copied" in capsys.readouterr().out
     assert main(["card", "-o", str(env / "card.svg")]) == 0
     assert (env / "card.svg").read_text().startswith("<svg")
+
+
+def test_card_push_saves_the_target_and_sync_pushes_again(env, monkeypatch, capsys):
+    from tokstats import github
+
+    _write_session(env, "s1", time.strftime("%Y-%m-%d"))
+    assert main(["collect"]) == 0
+    pushed = []
+    monkeypatch.setattr(github, "viewer_login", lambda: "dev")
+    monkeypatch.setattr(github, "push_file", lambda repo, path, content, msg: pushed.append((repo, path, content)) or True)
+    monkeypatch.setattr(github, "verify", lambda urls, force=False: {"known": 0, "checked_now": 0,
+                                                                     "merged_by_viewer": 0, "viewer": "dev"})
+    assert main(["card", "--push"]) == 0
+    assert pushed[0][0] == "dev/dev" and pushed[0][1] == "tokstats-card.svg"
+    assert pushed[0][2].startswith("<svg")
+    assert paths.load_config()["card_push"]["repo"] == "dev/dev"
+    assert main(["sync"]) == 0
+    assert len(pushed) == 2
+    assert main(["card", "--push-stop"]) == 0
+    assert "card_push" not in paths.load_config()
+
+
+def test_push_file_refuses_bad_names():
+    from tokstats import github
+
+    with pytest.raises(RuntimeError):
+        github.push_file("not a repo", "x.svg", "", "m")
+    with pytest.raises(RuntimeError):
+        github.push_file("a/b", "../x.svg", "", "m")

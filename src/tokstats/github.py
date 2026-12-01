@@ -111,3 +111,38 @@ def verify(urls: Iterable[str], force: bool = False) -> Dict[str, Any]:
         "merged_by_viewer": sum(1 for u in set(mine) if prs[u].get("merged")),
         "unknown": sum(1 for u in set(urls) if (prs.get(u) or {}).get("state") == "UNKNOWN"),
     }
+
+
+def push_file(repo: str, path: str, content: str, message: str) -> bool:
+    """Write one file to a GitHub repository through the API (no clone).
+
+    Return False when the file in the repository already has this content.
+    """
+    import base64
+
+    if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo):
+        raise RuntimeError("the repository must be OWNER/NAME, not %r" % repo)
+    if not re.match(r"^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$", path) or ".." in path.split("/"):
+        raise RuntimeError("the path in the repository is not valid: %r" % path)
+    url = "repos/%s/contents/%s" % (repo, path)
+    code, out, err = _gh(["api", url])
+    sha = None
+    if code == 0:
+        try:
+            cur = json.loads(out)
+        except ValueError:
+            cur = {}
+        sha = cur.get("sha")
+        old = base64.b64decode((cur.get("content") or "").encode()).decode("utf-8", "replace")
+        if old == content:
+            return False
+    elif "Not Found" not in err and "404" not in err:
+        raise RuntimeError("could not read %s/%s: %s" % (repo, path, err.strip()))
+    args = ["api", "-X", "PUT", url, "-f", "message=" + message,
+            "-f", "content=" + base64.b64encode(content.encode("utf-8")).decode()]
+    if sha:
+        args += ["-f", "sha=" + sha]
+    code, out, err = _gh(args)
+    if code != 0:
+        raise RuntimeError("could not write %s/%s: %s" % (repo, path, err.strip()))
+    return True

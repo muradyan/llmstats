@@ -105,6 +105,12 @@ def cmd_sync(args) -> int:
                       % (stamp, v["known"], v["checked_now"], v["merged_by_viewer"], v["viewer"]))
         except RuntimeError as exc:
             print("%sGitHub check skipped: %s" % (stamp, exc), file=sys.stderr)
+    target = paths.load_config().get("card_push")
+    if isinstance(target, dict) and target.get("repo"):
+        try:
+            print("%s%s" % (stamp, _push_card(target)))
+        except RuntimeError as exc:
+            print("%scard push skipped: %s" % (stamp, exc), file=sys.stderr)
     return status
 
 
@@ -155,15 +161,59 @@ def cmd_report(args) -> int:
     return 0
 
 
-def cmd_card(args) -> int:
+def _render_card(hosts=None, theme: str = "auto", title: Optional[str] = None) -> Optional[str]:
     from .card import render_card
 
-    ds = store.load(args.host or None)
+    ds = store.load(hosts or None)
     if not ds.hosts:
+        return None
+    return render_card(report.compute(ds, redact=True), theme=theme, title=title)
+
+
+def _push_card(target: dict) -> str:
+    from . import github
+
+    svg = _render_card(target.get("hosts"), target.get("theme", "auto"), target.get("title"))
+    if svg is None:
+        raise RuntimeError("the archive is empty; run `tokstats collect` first")
+    changed = github.push_file(target["repo"], target["path"], svg, "Update the tokstats card")
+    where = "%s/%s" % (target["repo"], target["path"])
+    return ("pushed the card to %s" % where) if changed else ("the card in %s has no changes" % where)
+
+
+def cmd_card(args) -> int:
+    if args.push_stop:
+        cfg = paths.load_config()
+        print("the daily sync no longer pushes the card" if cfg.pop("card_push", None)
+              else "the daily sync does not push the card")
+        paths.save_config(cfg)
+        return 0
+    if args.push is not None:
+        from . import github
+
+        repo = args.push
+        if not repo:
+            login = github.viewer_login()
+            repo = "%s/%s" % (login, login)
+        target = {"repo": repo, "path": args.push_path, "theme": args.theme}
+        if args.title:
+            target["title"] = args.title
+        if args.host:
+            target["hosts"] = args.host
+        print(_push_card(target))
+        cfg = paths.load_config()
+        cfg["card_push"] = target
+        paths.save_config(cfg)
+        print("The daily sync now pushes the card again. To show it on your profile, add this line "
+              "to the README.md of %s:" % repo)
+        print()
+        print("  [![tokstats card](https://raw.githubusercontent.com/%s/HEAD/%s)](https://github.com/muradyan/tokstats)"
+              % (repo, args.push_path))
+        return 0
+    svg = _render_card(args.host, args.theme, args.title)
+    if svg is None:
         print("The archive is empty. Run `tokstats collect` first.", file=sys.stderr)
         return 1
-    summary = report.compute(ds, redact=True)
-    svg = render_card(summary, theme=args.theme, title=args.title)
     with open(args.output, "w", encoding="utf-8") as fh:
         fh.write(svg)
     print("wrote %s" % args.output)
@@ -296,6 +346,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help="auto follows the light or dark setting of the viewer (default)")
     cd.add_argument("--title", help="the title on the card")
     cd.add_argument("--host", action="append", help="only this host (more than one is permitted)")
+    cd.add_argument("--push", nargs="?", const="", metavar="OWNER/REPO",
+                    help="write the card to a GitHub repository (default: your profile repo LOGIN/LOGIN) "
+                         "and let the daily sync update it")
+    cd.add_argument("--push-path", default="tokstats-card.svg",
+                    help="the file in the repository (default tokstats-card.svg)")
+    cd.add_argument("--push-stop", action="store_true", help="stop the push of the card in the daily sync")
     cd.set_defaults(func=cmd_card)
 
     v = sub.add_parser("verify-prs", help="check the PRs on GitHub with the gh CLI")
