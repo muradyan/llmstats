@@ -126,6 +126,11 @@ def _write_host_meta(hdir: Path, source: str, settings: Optional[Dict[str, Any]]
 def collect_local(host: Optional[str] = None) -> Dict[str, Any]:
     """Copy new and changed local transcripts into the archive."""
     host = paths.safe_name(host or paths.local_host_name())
+    with paths.host_lock(host):
+        return _collect_local(host)
+
+
+def _collect_local(host: str) -> Dict[str, Any]:
     hdir = paths.host_dir(host)
     cdir = paths.claude_dir()
     src_root = cdir / "projects"
@@ -256,6 +261,11 @@ def pull_remote(ssh_host: str, name: Optional[str] = None) -> Dict[str, Any]:
     host = paths.safe_name(name or ssh_host)
     if host == paths.local_host_name():
         raise RuntimeError("the name %r is the name of this host; use --as to give the remote host a different name" % host)
+    with paths.host_lock(host):
+        return _pull_remote(ssh_host, host)
+
+
+def _pull_remote(ssh_host: str, host: str) -> Dict[str, Any]:
     hdir = paths.host_dir(host)
     manifest = paths.read_json(hdir / "manifest.json", {})
     sizes, settings, stats_cache = _remote_inventory(ssh_host)

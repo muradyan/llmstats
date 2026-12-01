@@ -182,6 +182,45 @@ def test_hook_install_and_uninstall_keep_other_settings(env):
     assert "SessionEnd" not in data["hooks"] and data["model"] == "opus"
 
 
+def test_hook_updates_an_old_command(env):
+    old = {"hooks": {"SessionEnd": [{"hooks": [{"type": "command",
+                                                "command": "/old/bin/tokstats collect --quiet"}]}]}}
+    (env / "settings.json").write_text(json.dumps(old))
+    assert hook.state() == "outdated"
+    assert hook.install().startswith("updated")
+    data = json.loads((env / "settings.json").read_text())
+    entries = data["hooks"]["SessionEnd"]
+    assert len(entries) == 1
+    assert entries[0]["hooks"][0]["command"].endswith("collect --background")
+    assert hook.state() == "installed"
+
+
+def test_collect_background_starts_a_separate_process(env, monkeypatch):
+    calls = []
+
+    class FakePopen:
+        def __init__(self, cmd, **kw):
+            calls.append((cmd, kw))
+
+    monkeypatch.setattr("tokstats.cli.subprocess.Popen", FakePopen)
+    assert main(["collect", "--background"]) == 0
+    cmd, kw = calls[0]
+    assert cmd[-3:] == ["tokstats", "collect", "--quiet"] and kw["start_new_session"] is True
+    assert not paths.host_dir("laptop").joinpath("manifest.json").exists()
+
+
+def test_host_lock_is_exclusive(env):
+    import threading
+    order = []
+    with paths.host_lock("laptop"):
+        t = threading.Thread(target=lambda: (paths.host_lock("laptop").__enter__(), order.append("second")))
+        t.start()
+        t.join(0.3)
+        order.append("first")
+    t.join(2)
+    assert order == ["first", "second"]
+
+
 def test_hook_refuses_invalid_settings(env):
     (env / "settings.json").write_text("{not json")
     with pytest.raises(RuntimeError):

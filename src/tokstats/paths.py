@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import socket
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Iterator
 
 
 def home() -> Path:
@@ -69,6 +70,28 @@ def read_json(path: Path, default: Any) -> Any:
             return json.load(fh)
     except (OSError, ValueError):
         return default
+
+
+@contextlib.contextmanager
+def host_lock(host: str) -> Iterator[None]:
+    """Hold an exclusive lock on the archive of one host.
+
+    The SessionEnd hook, the daily sync and a manual run can start at the same
+    time. Without the lock, two runs can write manifest.json at the same time.
+    """
+    hdir = host_dir(host)
+    hdir.mkdir(parents=True, exist_ok=True)
+    try:
+        import fcntl
+    except ImportError:  # Windows: no lock
+        yield
+        return
+    with open(hdir / ".lock", "w") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
 def write_json(path: Path, data: Any) -> None:

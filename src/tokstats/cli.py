@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import subprocess
 import sys
 import time
 from typing import List, Optional
@@ -21,7 +22,26 @@ def _ago(ts) -> str:
     return "%d days ago" % (s // 86400)
 
 
+def _collect_in_background() -> int:
+    """Start `tokstats collect --quiet` as a separate process and return at once.
+
+    Claude Code gives a SessionEnd hook about 1.5 seconds, then stops it. A copy
+    of a large archive can take longer, so the hook only starts the copy.
+    """
+    log = paths.home() / "collect.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "ab") as out:
+        subprocess.Popen(
+            [sys.executable, "-m", "tokstats", "collect", "--quiet"],
+            stdin=subprocess.DEVNULL, stdout=out, stderr=out,
+            start_new_session=True, close_fds=True,
+        )
+    return 0
+
+
 def cmd_collect(args) -> int:
+    if args.background:
+        return _collect_in_background()
     if args.host_name:
         cfg = paths.load_config()
         cfg["host"] = paths.safe_name(args.host_name)
@@ -164,13 +184,20 @@ def cmd_verify_prs(args) -> int:
     return 0
 
 
+def _hook_state() -> str:
+    st = hook.state()
+    if st == "outdated":
+        return "installed, but with an old command (run `tokstats hook install` to update it)"
+    return st
+
+
 def cmd_hook(args) -> int:
     if args.action == "install":
         print(hook.install())
     elif args.action == "uninstall":
         print(hook.uninstall())
     else:
-        print("installed" if hook.installed() else "not installed")
+        print(_hook_state())
     return 0
 
 
@@ -178,7 +205,7 @@ def cmd_status(args) -> int:
     hosts = paths.list_hosts()
     local = paths.local_host_name()
     print("tokstats %s · data in %s · this host: %s" % (__version__, paths.home(), local))
-    print("SessionEnd hook on this host: %s" % ("installed" if hook.installed() else "not installed"))
+    print("SessionEnd hook on this host: %s" % _hook_state())
     try:
         print("Daily sync: %s" % schedule.status())
     except RuntimeError as exc:
@@ -228,7 +255,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     c = sub.add_parser("collect", help="copy the transcripts of this host into the archive")
     c.add_argument("--host-name", help="the name of this host in the reports (saved for later runs)")
-    c.add_argument("--quiet", action="store_true", help="print nothing (for the SessionEnd hook)")
+    c.add_argument("--quiet", action="store_true", help="print nothing")
+    c.add_argument("--background", action="store_true",
+                   help="start the copy as a separate process and return at once (for the SessionEnd hook)")
     c.set_defaults(func=cmd_collect)
 
     pl = sub.add_parser("pull", help="copy the transcripts of remote hosts through SSH")

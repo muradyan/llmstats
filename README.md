@@ -121,6 +121,11 @@ tokstats collect --host-name laptop   # copy this computer's transcripts (the na
 tokstats hook install                 # copy each session again when it ends
 ```
 
+The hook runs `tokstats collect --background`. Claude Code stops a `SessionEnd`
+hook after about 1.5 seconds, so the hook only starts the copy and returns at once.
+If you installed the hook with tokstats 0.2.0, run `tokstats hook install` again
+to update it.
+
 On the computer where you want the combined report:
 
 ```sh
