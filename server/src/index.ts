@@ -1,8 +1,21 @@
 // tokstats.dev: one Cloudflare Worker with a D1 database.
 
 import { renderCard } from "./card";
-import { BATCH, GitHubBusy, GitHubEnv, LINK_FILE, LinkError, checkGist, checkPrs } from "./github";
-import { homePage, notFoundPage, privacyPage, profilePage } from "./page";
+import {
+  BATCH,
+  GitHubBusy,
+  GitHubEnv,
+  LINK_FILE,
+  LinkError,
+  appConfigured,
+  checkGist,
+  checkPrs,
+  forgetInstallations,
+  installUrl,
+  installationAccount,
+  prOwner,
+} from "./github";
+import { appPage, homePage, notFoundPage, privacyPage, profilePage } from "./page";
 import { Profile, PrState, computeProfile } from "./profile";
 import { BadRow, DayRow, MAX_ROWS, checkRow } from "./rows";
 
@@ -108,7 +121,7 @@ export async function recomputeProfile(env: Env, userId: number): Promise<Profil
 // then UNKNOWN ones after 7 days. Returns the ids of the users with changes.
 export async function verifyPrs(env: Env, limit: number, userId?: number): Promise<Set<number>> {
   const changed = new Set<number>();
-  if (!env.GITHUB_TOKEN) return changed;
+  if (!env.GITHUB_TOKEN && !appConfigured(env)) return changed;
   const now = Date.now();
   const where = userId === undefined ? "" : " AND user_id = ?";
   const q = `SELECT user_id, url FROM prs WHERE (state IS NULL OR (state = 'OPEN' AND checked < ?) OR (state = 'UNKNOWN' AND checked < ?))${where} ORDER BY state IS NOT NULL, checked LIMIT ?`;
@@ -235,7 +248,7 @@ async function putDays(req: Request, env: Env, a: Auth, ctx: ExecutionContext): 
       }
     })(),
   );
-  return json({ written: rows.length, prs_to_check: pending?.n ?? 0 });
+  return json({ written: rows.length, prs_to_check: pending?.n ?? 0, ...(await unreadable(env, a.userId)) });
 }
 
 async function me(env: Env, a: Auth, origin: string): Promise<Response> {
@@ -257,9 +270,20 @@ async function me(env: Env, a: Auth, origin: string): Promise<Response> {
     public: !!a.public,
     url: `${origin}/u/${a.login}`,
     hosts: hosts.results,
-    prs,
+    prs: { ...(prs as object), ...(await unreadable(env, a.userId)) },
     tokens: tokens.results,
   });
+}
+
+// PRs that the server cannot read, by owner, and the link to the GitHub App.
+async function unreadable(env: Env, userId: number): Promise<{ not_readable: number; not_readable_owners: string[]; install_url: string | null }> {
+  const r = await env.DB.prepare("SELECT url FROM prs WHERE user_id = ? AND state = 'UNKNOWN'").bind(userId).all<{ url: string }>();
+  const owners = new Map<string, string>();
+  for (const { url } of r.results) {
+    const o = prOwner(url);
+    if (o && !owners.has(o)) owners.set(o, url.split("/")[3]);
+  }
+  return { not_readable: r.results.length, not_readable_owners: [...owners.values()].sort(), install_url: installUrl(env) };
 }
 
 async function setVisibility(req: Request, env: Env, a: Auth, origin: string): Promise<Response> {
@@ -282,6 +306,31 @@ async function deleteMe(env: Env, a: Auth): Promise<Response> {
 async function deleteToken(env: Env, a: Auth): Promise<Response> {
   await env.DB.prepare("DELETE FROM tokens WHERE hash = ?").bind(a.hash).run();
   return json({ revoked: true });
+}
+
+// ---------------------------------------------------------------- GitHub App
+
+// GitHub sends the browser here after an install or a change of the App.
+// Check the PRs of that account again, now with the App token.
+async function appInstalled(url: URL, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const link = installUrl(env);
+  if (url.searchParams.get("setup_action") === "request") return html(appPage("requested", null, link));
+  const id = Number(url.searchParams.get("installation_id") ?? "");
+  if (!Number.isSafeInteger(id) || id <= 0 || !appConfigured(env)) return html(appPage("unknown", null, link), 404);
+  const account = await installationAccount(env, id);
+  if (!account) return html(appPage("unknown", null, link), 404);
+  forgetInstallations();
+  const prefix = `https://github.com/${account}/`;
+  await env.DB.prepare("UPDATE prs SET checked = 0 WHERE state = 'UNKNOWN' AND lower(substr(url, 1, ?)) = lower(?)")
+    .bind(prefix.length, prefix)
+    .run();
+  ctx.waitUntil(checkAndRecompute(env, 2000));
+  return html(appPage("installed", account, link));
+}
+
+async function checkAndRecompute(env: Env, limit: number): Promise<void> {
+  const changed = await verifyPrs(env, limit);
+  for (const id of changed) await recomputeProfile(env, id);
 }
 
 // ---------------------------------------------------------------- public pages
@@ -315,7 +364,8 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   }
 
   if (method !== "GET" && method !== "HEAD") return err("method not allowed", 405);
-  if (path === "/") return html(homePage());
+  if (path === "/") return html(homePage(installUrl(env)));
+  if (path === "/github/installed") return appInstalled(url, env, ctx);
   if (path === "/privacy") return html(privacyPage());
   if (path === "/robots.txt") return new Response("User-agent: *\nAllow: /\n", { headers: { "Content-Type": "text/plain" } });
 
@@ -349,7 +399,6 @@ export default {
 
   // Each hour: check new and open PRs, then update the profiles with changes.
   async scheduled(_event: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
-    const changed = await verifyPrs(env, 2000);
-    for (const id of changed) await recomputeProfile(env, id);
+    await checkAndRecompute(env, 2000);
   },
 };

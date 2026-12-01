@@ -2,6 +2,7 @@
 // against a fake GitHub API on a local port.
 
 import { ChildProcess, execFileSync, spawn } from "node:child_process";
+import { createVerify, generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { AddressInfo } from "node:net";
 import { createServer, Server } from "node:http";
@@ -19,6 +20,23 @@ const prs: Record<string, any> = {
   "dev/shop#7": { state: "MERGED", merged: true, mergedAt: "2026-11-20T11:00:00Z", author: { login: "dev" } },
   "dev/shop#8": { state: "OPEN", merged: false, mergedAt: null, author: { login: "dev" } },
 };
+// A private repository: only the App token of the installation on "x" can read it.
+const privatePrs: Record<string, any> = {
+  "x/y#1": { state: "MERGED", merged: true, mergedAt: "2026-11-20T12:00:00Z", author: { login: "dev" } },
+};
+const appKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const appPem = appKey.privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+const installs: { id: number; account: { login: string } }[] = [];
+
+// The fake GitHub accepts an App call only with a JWT that the App key signed.
+function validJwt(auth: string | undefined): boolean {
+  const m = /^Bearer ([\w-]+)\.([\w-]+)\.([\w-]+)$/.exec(auth ?? "");
+  if (!m) return false;
+  const v = createVerify("RSA-SHA256");
+  v.update(`${m[1]}.${m[2]}`);
+  const claims = JSON.parse(Buffer.from(m[2], "base64url").toString());
+  return v.verify(appKey.publicKey, Buffer.from(m[3], "base64url")) && claims.iss === "123";
+}
 
 function startGitHub(): Promise<number> {
   gh = createServer((req, res) => {
@@ -31,11 +49,23 @@ function startGitHub(): Promise<number> {
         if (!gists[m[1]]) return res.writeHead(404).end("{}");
         return res.end(JSON.stringify(gists[m[1]]));
       }
+      if (req.url?.startsWith("/app/")) {
+        if (!validJwt(req.headers.authorization)) return res.writeHead(401).end("{}");
+        if (req.url.startsWith("/app/installations?")) return res.end(JSON.stringify(installs));
+        const t = /^\/app\/installations\/(\d+)(\/access_tokens)?$/.exec(req.url);
+        const inst = installs.find((i) => String(i.id) === t?.[1]);
+        if (!inst) return res.writeHead(404).end("{}");
+        if (t![2]) return res.writeHead(201).end(JSON.stringify({ token: `inst-${inst.id}`, expires_at: new Date(Date.now() + 3600_000).toISOString() }));
+        return res.end(JSON.stringify(inst));
+      }
       if (req.url === "/graphql") {
+        const auth = req.headers.authorization ?? "";
         const q: string = JSON.parse(body).query;
         const data: Record<string, any> = {};
         for (const x of q.matchAll(/(p\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\) \{ pullRequest\(number: (\d+)\)/g)) {
-          const pr = prs[`${x[2]}/${x[3]}#${x[4]}`];
+          const key = `${x[2]}/${x[3]}#${x[4]}`;
+          const inst = installs.find((i) => i.account.login === x[2]);
+          const pr = prs[key] ?? (inst && auth === `Bearer inst-${inst.id}` ? privatePrs[key] : undefined);
           data[x[1]] = pr ? { pullRequest: pr } : null;
         }
         return res.end(JSON.stringify({ data }));
@@ -74,6 +104,7 @@ beforeAll(async () => {
     [
       "dev", "--local", "--port", String(port), "--persist-to", dir, "--test-scheduled",
       "--var", `GITHUB_API:http://127.0.0.1:${ghPort}`, "--var", "GITHUB_TOKEN:test-token",
+      "--var", "GITHUB_APP_ID:123", "--var", `GITHUB_APP_KEY:${appPem.replace(/\n/g, "")}`, "--var", "GITHUB_APP_SLUG:tokstats-test",
     ],
     { cwd, stdio: "ignore" },
   );
@@ -160,6 +191,9 @@ describe("tokstats.dev", () => {
     expect(me.body.hosts[0].days).toBe(1);
     expect(me.body.prs.checked).toBe(3);
     expect(me.body.prs.merged).toBe(1);
+    expect(me.body.prs.not_readable).toBe(1);
+    expect(me.body.prs.not_readable_owners).toEqual(["x"]);
+    expect(me.body.prs.install_url).toBe("https://github.com/apps/tokstats-test/installations/new");
   });
 
   it("shows the public page, card and JSON after publish", async () => {
@@ -183,6 +217,23 @@ describe("tokstats.dev", () => {
     expect(r.status).toBe(200);
     const j = await api("GET", "/u/dev.json");
     expect(j.body.outcomes.merged_prs_verified).toBe(1);
+  });
+
+  it("reads private PRs after the owner installs the GitHub App", async () => {
+    expect((await api("GET", "/github/installed?installation_id=5&setup_action=install")).status).toBe(404);
+    installs.push({ id: 5, account: { login: "x" } });
+    const page = await api("GET", "/github/installed?installation_id=5&setup_action=install");
+    expect(page.status).toBe(200);
+    expect(page.body).toContain("<b>x</b>");
+    let j: any = null;
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 300));
+      j = (await api("GET", "/u/dev.json")).body;
+      if (j.outcomes.merged_prs_verified === 2) break;
+    }
+    expect(j.outcomes.merged_prs_verified).toBe(2);
+    expect(j.outcomes.prs_not_readable).toBe(0);
+    expect(j.outcomes.merged_pr_repositories).toBe(2);
   });
 
   it("deletes all data of the person", async () => {

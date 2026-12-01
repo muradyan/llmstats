@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { level, renderCard, shortTokens } from "../src/card";
-import { prQuery } from "../src/github";
+import { createVerify, generateKeyPairSync } from "node:crypto";
+import { appJwt, prOwner, prQuery } from "../src/github";
 import { computeProfile, streaks } from "../src/profile";
 import { BadRow, checkRow } from "../src/rows";
 
@@ -113,5 +114,26 @@ describe("prQuery", () => {
   it("builds one aliased query per PR", () => {
     const q = prQuery(["https://github.com/dev/shop/pull/7"]);
     expect(q).toContain('p0: repository(owner: "dev", name: "shop") { pullRequest(number: 7)');
+  });
+});
+
+describe("GitHub App", () => {
+  it("signs a JWT with a PKCS#1 key from GitHub", async () => {
+    const k = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const pem = k.privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+    const now = Date.parse("2026-12-01T00:00:00Z");
+    const jwt = await appJwt({ GITHUB_API: "", GITHUB_APP_ID: "77", GITHUB_APP_KEY: pem }, now);
+    const [h, c, s] = jwt.split(".");
+    const v = createVerify("RSA-SHA256");
+    v.update(`${h}.${c}`);
+    expect(v.verify(k.publicKey, Buffer.from(s, "base64url"))).toBe(true);
+    const claims = JSON.parse(Buffer.from(c, "base64url").toString());
+    expect(claims.iss).toBe("77");
+    expect(claims.exp - claims.iat).toBeLessThanOrEqual(600);
+  });
+
+  it("finds the owner of a PR", () => {
+    expect(prOwner("https://github.com/KerpakTech/app/pull/3")).toBe("kerpaktech");
+    expect(prOwner("https://example.com/x")).toBeNull();
   });
 });

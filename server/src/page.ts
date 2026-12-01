@@ -40,7 +40,7 @@ function layout(title: string, body: string, opts: { description?: string; image
 </main></body></html>`;
 }
 
-export function homePage(): string {
+export function homePage(appUrl: string | null = null): string {
   return layout(
     "tokstats · your AI coding record",
     `<h1>tokstats</h1>
@@ -55,7 +55,9 @@ tokstats publish          # make your page public</pre>
 <h2>What goes to the server</h2>
 <p>One row for each host and day: token counts per model, active 5-minute slots, counts of sessions, prompts, commits and lines, languages, and the URLs of your PRs. Never prompts, code, file paths or project names. <code>tokstats upload --dry-run</code> shows the exact rows.</p>
 <h2>What the page shows</h2>
-<p>Merged PRs count only when tokstats.dev itself checks them on GitHub and you are the author. All other numbers are self-reported, and the page says so.</p>`,
+<p>Merged PRs count only when tokstats.dev itself checks them on GitHub and you are the author. All other numbers are self-reported, and the page says so.</p>
+<h2>PRs in private repositories</h2>
+<p>tokstats.dev can read PRs in public repositories. For PRs in private repositories, the owner of the account or organization installs the tokstats.dev GitHub App${appUrl ? ` (<a href="${esc(appUrl)}">install</a>)` : ""}. The App can only read pull requests. The server reads only the state, the author and the merge date of the PRs that you upload, and your page shows counts, not repository names.</p>`,
   );
 }
 
@@ -68,7 +70,7 @@ export function privacyPage(): string {
 <ul>
 <li>Your GitHub user id and login, from the link check.</li>
 <li>The day rows that your CLI uploads (see the home page). No prompts, code, file paths or project names.</li>
-<li>The URLs of your PRs and their state on GitHub (open, merged, closed, author).</li>
+<li>The URLs of your PRs and their state on GitHub (open, merged, closed, author). The URLs include the names of the repositories, also private ones. Your page shows only counts.</li>
 <li>A hash of each host token. The server cannot read the token itself.</li>
 </ul>
 <h2>Who can see it</h2>
@@ -77,9 +79,25 @@ export function privacyPage(): string {
 <p><code>tokstats unlink --delete</code> deletes your user, your tokens, your day rows and your PRs from the server at once. Your local archive on your computer stays.</p>
 <h2>Third parties</h2>
 <p>The service runs on Cloudflare Workers and Cloudflare D1. It calls the GitHub API to check gists and PRs. It has no ads, no trackers and no analytics.</p>
+<h2>The GitHub App</h2>
+<p>The tokstats.dev GitHub App has one permission: read access to pull requests. When an account or organization installs it, the server uses it only to read the state, the author and the merge date of the PRs that users of tokstats upload. Uninstall it on GitHub at any time.</p>
 <h2>Contact</h2>
 <p>Open an issue on <a href="${REPO}/issues">GitHub</a>.</p>`,
   );
+}
+
+export function appPage(kind: "installed" | "requested" | "unknown", account: string | null, appUrl: string | null): string {
+  const body =
+    kind === "installed"
+      ? `<h1>GitHub App installed</h1>
+<p class="lead">tokstats.dev can now read the pull requests of <b>${esc(account ?? "")}</b>. The server checks your PRs there again in the next minutes, and your page then counts the merged ones.</p>
+<p>Install the App on more accounts or organizations${appUrl ? ` <a href="${esc(appUrl)}">here</a>` : ""}. <code>tokstats account</code> shows the PRs that the server still cannot read.</p>`
+      : kind === "requested"
+        ? `<h1>Request sent</h1>
+<p class="lead">An owner of the organization must approve the tokstats.dev GitHub App. GitHub tells the owners about your request.</p>`
+        : `<h1>Unknown installation</h1>
+<p class="lead">tokstats.dev does not know this installation of its GitHub App.</p>`;
+  return layout("tokstats · GitHub App", body);
 }
 
 export function notFoundPage(): string {
@@ -117,7 +135,7 @@ export function profilePage(p: Profile, origin: string): string {
 <table><tr><th>Metric</th><th class="n">Value</th><th>Source</th></tr>
 ${rows.map(([k, val, lab]) => `<tr><td>${esc(k)}</td><td class="n">${val}</td><td>${lab}</td></tr>`).join("\n")}
 </table>
-${o.prs_not_readable ? `<p class="lead">${fmtN(o.prs_not_readable)} PRs are in repositories that tokstats.dev cannot read (private or deleted), so they do not count as merged.</p>` : ""}
+${o.prs_not_readable ? `<p class="lead">${fmtN(o.prs_not_readable)} PRs are in repositories that tokstats.dev cannot read (private or deleted), so they do not count as merged. The owner of a private repository can install the tokstats.dev GitHub App to let the server read them.</p>` : ""}
 <h2>Last 12 months</h2>
 <table><tr><th>Month</th><th class="n">Active days</th><th class="n">Merged PRs</th><th class="n">Tokens</th></tr>
 ${months.map((m) => `<tr><td>${esc(m.month)}</td><td class="n">${m.active_days}</td><td class="n">${m.merged_prs}</td><td class="n">${shortTokens(m.tokens)}</td></tr>`).join("\n")}

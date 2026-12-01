@@ -342,7 +342,7 @@ def test_day_rows_hold_totals_and_no_names(env):
     assert "shop/app.py" not in text and "checkout" not in text and "/Users/dev" not in text
 
 
-def test_link_upload_and_unlink(env, monkeypatch):
+def test_link_upload_and_unlink(env, monkeypatch, capsys):
     from tokstats import github, server
 
     _write_session(env, "s1", "2026-11-20")
@@ -356,7 +356,8 @@ def test_link_upload_and_unlink(env, monkeypatch):
         if url.endswith("/api/link/finish"):
             return {"token": "tsk_x", "login": "dev", "public": False, "url": "https://t/u/dev"}
         if url.endswith("/api/days"):
-            return {"written": len(body["days"]), "prs_to_check": 1}
+            return {"written": len(body["days"]), "prs_to_check": 1, "not_readable": 3,
+                    "not_readable_owners": ["Acme"], "install_url": "https://github.com/apps/t/installations/new"}
         return {}
 
     gists = []
@@ -365,6 +366,9 @@ def test_link_upload_and_unlink(env, monkeypatch):
     monkeypatch.setattr(github, "create_secret_gist", lambda f, c, d: gists.append((f, c)) or "g1")
     monkeypatch.setattr(github, "delete_gist", lambda gid: gists.append(("deleted", gid)))
     assert main(["link"]) == 0
+    out = capsys.readouterr().out
+    assert "1 of 1 day rows sent, 1 PRs to check" in out
+    assert "3 PRs are in repositories" in out and "(Acme)" in out and "apps/t/installations/new" in out
     assert gists == [("tokstats-link.txt", "tokstats-link-abc\n"), ("deleted", "g1")]
     assert server.link_config()["token"] == "tsk_x"
     assert oct(paths.config_path().stat().st_mode)[-3:] == "600"

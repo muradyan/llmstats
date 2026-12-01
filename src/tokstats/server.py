@@ -235,17 +235,30 @@ def upload(dry_run: bool = False, everything: bool = False) -> Dict[str, Any]:
     changed = [r for r in rows if state.get("%s|%s" % (r["host"], r["date"])) != _row_hash(r)]
     if dry_run:
         return {"rows": changed, "total": len(rows)}
-    sent = 0
-    to_check = 0
+    out: Dict[str, Any] = {"sent": 0, "total": len(rows)}
     for i in range(0, len(changed), BATCH):
         part = changed[i : i + BATCH]
         res = _api("PUT", "/api/days", {"days": part})
-        sent += res.get("written", 0)
-        to_check = res.get("prs_to_check", to_check)
+        out["sent"] += res.get("written", 0)
+        for key in ("prs_to_check", "not_readable", "not_readable_owners", "install_url"):
+            if key in res:
+                out[key] = res[key]
         for r in part:
             state["%s|%s" % (r["host"], r["date"])] = _row_hash(r)
         paths.write_json(_state_path(), state)
-    return {"sent": sent, "total": len(rows), "prs_to_check": to_check}
+    return out
+
+
+def unreadable_hint(info: Dict[str, Any]) -> Optional[str]:
+    """A line about the PRs that the server cannot read, or None."""
+    n = info.get("not_readable") or 0
+    if not n:
+        return None
+    owners = ", ".join(info.get("not_readable_owners") or [])
+    line = "%d PRs are in repositories that %s cannot read (%s)." % (n, server_url(), owners or "private or deleted")
+    if info.get("install_url"):
+        line += " To count them, install the GitHub App on those accounts: %s" % info["install_url"]
+    return line
 
 
 def me() -> Dict[str, Any]:

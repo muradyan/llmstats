@@ -127,9 +127,17 @@ def _upload_line(prefix: str = "") -> Optional[str]:
 
     if not server.link_config().get("token"):
         return None
-    res = server.upload()
-    return "%s%s: %d of %d day rows sent, %d PRs to check on the server" % (
-        prefix, server.server_url(), res["sent"], res["total"], res["prs_to_check"])
+    return _upload_summary(server.upload(), prefix)
+
+
+def _upload_summary(res, prefix: str = "") -> str:
+    from . import server
+
+    line = "%s%s: %d of %d day rows sent" % (prefix, server.server_url(), res["sent"], res["total"])
+    if res.get("prs_to_check"):
+        line += ", %d PRs to check on the server" % res["prs_to_check"]
+    hint = server.unreadable_hint(res)
+    return line + ("\n%s%s" % (prefix, hint) if hint else "")
 
 
 def cmd_link(args) -> int:
@@ -156,9 +164,7 @@ def cmd_upload(args) -> int:
     if not server.link_config().get("token"):
         print("This host is not linked. Run `tokstats link` first.", file=sys.stderr)
         return 1
-    res = server.upload(everything=args.all)
-    print("%s: %d of %d day rows sent, %d PRs to check on the server"
-          % (server.server_url(), res["sent"], res["total"], res["prs_to_check"]))
+    print(_upload_summary(server.upload(everything=args.all)))
     return 0
 
 
@@ -193,6 +199,9 @@ def cmd_account(args) -> int:
     for h in m.get("hosts") or []:
         print("  %-16s %5d days, last day %s" % (h["host"], h["days"], h["last_day"]))
     print("Linked hosts: %s" % ", ".join(t["name"] for t in m.get("tokens") or []))
+    hint = server.unreadable_hint(prs)
+    if hint:
+        print(hint)
     return 0
 
 

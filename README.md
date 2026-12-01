@@ -173,8 +173,14 @@ tokstats publish          # make https://tokstats.dev/u/<login> public
 - The server checks each PR on GitHub with its own token. A PR counts as merged
   only when it is merged and you are the author. All other numbers are
   self-reported, and the page says so.
-- PRs in private repositories cannot be checked by the server yet. The page
-  shows them as "not readable", and they do not count as merged.
+- PRs in private repositories: the owner of the account or organization
+  installs the [tokstats.dev GitHub App](https://github.com/apps/tokstats-dev/installations/new).
+  The App can only read pull requests, and the server reads only the state, the
+  author and the merge date of the PRs that you upload. Until the owner installs
+  it, the page shows these PRs as "not readable", and they do not count as
+  merged. `tokstats account` lists the owners of these PRs.
+- The PR URLs include repository names, also private ones. The server keeps
+  them to check the PRs. The page shows only counts.
 - `tokstats unlink --delete` deletes all your data on the server.
 
 ## Commands
@@ -284,8 +290,8 @@ dependencies.
 1. **v0:** a local CLI. It combines hosts through SSH, keeps an archive, writes
    the report and the card, and syncs every day.
 2. **v1 (this version, first release):** tokstats.dev, an optional server with
-   a public page, a card URL and PRs verified by the server. Next: PRs in
-   private repositories through a GitHub App, and a web settings page.
+   a public page, a card URL and PRs verified by the server, also in private
+   repositories through the GitHub App. Next: a web settings page.
 3. **v2:** more AI tools: Codex CLI, Gemini CLI, Cursor and other editors.
 
 ## Development
@@ -301,6 +307,12 @@ The server is in `server/` (TypeScript, Cloudflare Workers and D1, Node.js 22 or
 cd server && npm install
 npm test                  # unit tests and an end-to-end test with wrangler dev and a fake GitHub API
 ```
+
+Secrets of the Worker (`wrangler secret put NAME`): `GITHUB_TOKEN` (a
+fine-grained token with read access to public repositories), `GITHUB_APP_ID`
+and `GITHUB_APP_KEY` (the GitHub App and its private key). To make your own
+GitHub App, run `python3 server/scripts/create-github-app.py <name>` and set
+`GITHUB_APP_SLUG` in `wrangler.toml`.
 
 ## License
 
