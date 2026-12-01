@@ -39,6 +39,7 @@ class Dataset:
         self.owners: Dict[str, str] = {}
         self.sessions: Dict[str, dict] = {}
         self.buckets: set = set()
+        self.host_buckets: Dict[str, set] = {}  # host -> active 5-minute buckets
         self.subagent_runs: List[list] = []  # [first ep, host]
         self.history: Dict[str, dict] = {}  # host -> stats-history days
         self.host_meta: Dict[str, dict] = {}
@@ -78,6 +79,7 @@ class Dataset:
                     cur["cwd"] = cur.get("main_cwd") or s["cwd"]
                     cur["main_cwd"] = cur["cwd"]
         self.buckets.update(data["buckets"])
+        self.host_buckets.setdefault(host, set()).update(data["buckets"])
         if data["subagent"] and data["sessions"]:
             first = min(s["first"] for s in data["sessions"].values())
             self.subagent_runs.append([first, host])

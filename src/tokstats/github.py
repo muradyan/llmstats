@@ -146,3 +146,18 @@ def push_file(repo: str, path: str, content: str, message: str) -> bool:
     if code != 0:
         raise RuntimeError("could not write %s/%s: %s" % (repo, path, err.strip()))
     return True
+
+
+def create_secret_gist(filename: str, content: str, description: str) -> str:
+    """Make a secret gist as the signed-in gh user; return its id."""
+    body = json.dumps({"description": description, "public": False, "files": {filename: {"content": content}}})
+    code, out, err = _gh(["api", "-X", "POST", "gists", "--input", "-"], stdin=body)
+    if code != 0:
+        if "gist" in err.lower() and ("scope" in err.lower() or "403" in err or "404" in err):
+            raise RuntimeError("gh cannot make a gist; run `gh auth refresh -s gist` and try again")
+        raise RuntimeError("could not make the link gist: %s" % err.strip())
+    return json.loads(out)["id"]
+
+
+def delete_gist(gist_id: str) -> None:
+    _gh(["api", "-X", "DELETE", "gists/%s" % gist_id])

@@ -80,6 +80,26 @@ def _streaks(days: List[str]):
     return best, date.fromordinal(best_end).isoformat(), current
 
 
+def stats_cache_overcount(ds: Dataset):
+    """Return (median overcount of stats-cache.json, the list of day ratios).
+
+    Claude Code's stats-cache.json counts each streamed line of a response, so
+    its token numbers are too high. Measure the ratio on days that both sources
+    know; the median corrects the days that only stats-cache.json knows.
+    """
+    exact_by_host_day: Dict[str, Counter] = defaultdict(Counter)
+    for ep, _model, _sid, i, o, cr, cw, host in ds.messages.values():
+        exact_by_host_day[host][_day(ep)] += i + o + cr + cw
+    ratios = []
+    for host, days in ds.history.items():
+        for d, exact in exact_by_host_day[host].items():
+            cached = sum(((days.get(d) or {}).get("tokens") or {}).values())
+            if cached and exact >= 1_000_000:
+                ratios.append(cached / exact)
+    ratios.sort()
+    return (ratios[len(ratios) // 2] if ratios else None), ratios
+
+
 def _pr_verification() -> Dict[str, Any]:
     return paths.read_json(paths.home() / "prs.json", {})
 
@@ -188,20 +208,7 @@ def compute(
     no_account = sum(1 for sid in sessions_in if sid not in ds.owners)
     providers: Counter = Counter(ds.sessions[sid].get("provider") or "unknown" for sid in sessions_in)
 
-    # Claude Code's stats-cache.json counts each streamed line of a response, so
-    # its token numbers are too high. Measure the ratio on days that both sources
-    # know, and use the median to correct the days that only stats-cache.json knows.
-    exact_by_host_day: Dict[str, Counter] = defaultdict(Counter)
-    for ep, _model, _sid, i, o, cr, cw, host in ds.messages.values():
-        exact_by_host_day[host][_day(ep)] += i + o + cr + cw
-    ratios = []
-    for host, days in ds.history.items():
-        for d, exact in exact_by_host_day[host].items():
-            cached = sum(((days.get(d) or {}).get("tokens") or {}).values())
-            if cached and exact >= 1_000_000:
-                ratios.append(cached / exact)
-    ratios.sort()
-    overcount = ratios[len(ratios) // 2] if ratios else None
+    overcount, ratios = stats_cache_overcount(ds)
     divisor = overcount if overcount and overcount > 1 else 1.0
 
     # Days that only stats-cache.json still knows (their transcripts are gone).
@@ -312,7 +319,7 @@ def compute(
         totals.update(c)
 
     all_days_sorted = active_days
-    detail_days = sorted(set(d for c in exact_by_host_day.values() for d in c if _in_range(d, since, until)))
+    detail_days = sorted({d for d in (_day(m[0]) for m in ds.messages.values()) if _in_range(d, since, until)})
     return {
         "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "tool": "tokstats",

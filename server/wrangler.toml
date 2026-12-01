@@ -1,0 +1,20 @@
+name = "tokstats"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = false
+
+routes = [{ pattern = "tokstats.dev", custom_domain = true }]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "tokstats"
+database_id = "fadd5d67-30b8-409d-8814-7bffdfb372aa"
+
+[triggers]
+crons = ["17 * * * *"]
+
+[vars]
+GITHUB_API = "https://api.github.com"
+
+[observability]
+enabled = true

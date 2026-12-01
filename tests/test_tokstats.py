@@ -322,3 +322,56 @@ def test_push_file_refuses_bad_names():
         github.push_file("not a repo", "x.svg", "", "m")
     with pytest.raises(RuntimeError):
         github.push_file("a/b", "../x.svg", "", "m")
+
+
+def test_day_rows_hold_totals_and_no_names(env):
+    from tokstats import server
+
+    _write_session(env, "s1", "2026-11-20")
+    archive.collect_local()
+    rows = server.day_rows(store.load())
+    assert len(rows) == 1
+    r = rows[0]
+    assert r["host"] == "laptop" and r["date"] == "2026-11-20"
+    assert r["tokens"]["claude-opus-5-5"] == [10, 500, 1000, 100]
+    assert r["sessions"] == 1 and r["prompts"] == 1 and r["commits"] == 1 and r["tests"] == 1
+    assert r["languages"] == {"Python": 1}
+    assert r["prs"] == ["https://github.com/dev/shop/pull/7"]
+    assert r["slots"] and len(r["slots"]) == 48
+    text = json.dumps(rows)
+    assert "shop/app.py" not in text and "checkout" not in text and "/Users/dev" not in text
+
+
+def test_link_upload_and_unlink(env, monkeypatch):
+    from tokstats import github, server
+
+    _write_session(env, "s1", "2026-11-20")
+    archive.collect_local()
+    calls = []
+
+    def fake_request(method, url, body=None, token=None, timeout=60):
+        calls.append((method, url.split("://", 1)[1].split("/", 1)[1], body, token))
+        if url.endswith("/api/link/start"):
+            return {"id": "i1", "code": "tokstats-link-abc", "file": "tokstats-link.txt"}
+        if url.endswith("/api/link/finish"):
+            return {"token": "tsk_x", "login": "dev", "public": False, "url": "https://t/u/dev"}
+        if url.endswith("/api/days"):
+            return {"written": len(body["days"]), "prs_to_check": 1}
+        return {}
+
+    gists = []
+    monkeypatch.setattr(server, "_request", fake_request)
+    monkeypatch.setattr(github, "viewer_login", lambda: "dev")
+    monkeypatch.setattr(github, "create_secret_gist", lambda f, c, d: gists.append((f, c)) or "g1")
+    monkeypatch.setattr(github, "delete_gist", lambda gid: gists.append(("deleted", gid)))
+    assert main(["link"]) == 0
+    assert gists == [("tokstats-link.txt", "tokstats-link-abc\n"), ("deleted", "g1")]
+    assert server.link_config()["token"] == "tsk_x"
+    assert oct(paths.config_path().stat().st_mode)[-3:] == "600"
+    put = [c for c in calls if c[1] == "api/days"]
+    assert len(put) == 1 and put[0][3] == "tsk_x" and len(put[0][2]["days"]) == 1
+    # nothing changed: nothing to send
+    assert server.upload()["sent"] == 0
+    assert main(["unlink", "--delete"]) == 0
+    assert calls[-1][:2] == ("DELETE", "api/me")
+    assert "link" not in paths.load_config()

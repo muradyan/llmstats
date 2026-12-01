@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import sys
 import time
@@ -105,6 +106,13 @@ def cmd_sync(args) -> int:
                       % (stamp, v["known"], v["checked_now"], v["merged_by_viewer"], v["viewer"]))
         except RuntimeError as exc:
             print("%sGitHub check skipped: %s" % (stamp, exc), file=sys.stderr)
+    try:
+        line = _upload_line(stamp)
+        if line:
+            print(line)
+    except RuntimeError as exc:
+        print("%supload skipped: %s" % (stamp, exc), file=sys.stderr)
+        status = 1
     target = paths.load_config().get("card_push")
     if isinstance(target, dict) and target.get("repo"):
         try:
@@ -112,6 +120,80 @@ def cmd_sync(args) -> int:
         except RuntimeError as exc:
             print("%scard push skipped: %s" % (stamp, exc), file=sys.stderr)
     return status
+
+
+def _upload_line(prefix: str = "") -> Optional[str]:
+    from . import server
+
+    if not server.link_config().get("token"):
+        return None
+    res = server.upload()
+    return "%s%s: %d of %d day rows sent, %d PRs to check on the server" % (
+        prefix, server.server_url(), res["sent"], res["total"], res["prs_to_check"])
+
+
+def cmd_link(args) -> int:
+    from . import server
+
+    res = server.link(args.host_name, args.server)
+    print("linked this host to %s as GitHub user %s" % (server.server_url(), res["login"]))
+    print(_upload_line() or "")
+    print("Your page: %s (%s)" % (res["url"], "public" if res.get("public") else
+                                  "private; run `tokstats publish` to make it public"))
+    print("`tokstats sync` uploads new days from now on.")
+    return 0
+
+
+def cmd_upload(args) -> int:
+    from . import server
+
+    if args.dry_run:
+        res = server.upload(dry_run=True, everything=args.all)
+        print(json.dumps(res["rows"], indent=1))
+        print("%d of %d day rows would be sent to %s" % (len(res["rows"]), res["total"], server.server_url()),
+              file=sys.stderr)
+        return 0
+    if not server.link_config().get("token"):
+        print("This host is not linked. Run `tokstats link` first.", file=sys.stderr)
+        return 1
+    res = server.upload(everything=args.all)
+    print("%s: %d of %d day rows sent, %d PRs to check on the server"
+          % (server.server_url(), res["sent"], res["total"], res["prs_to_check"]))
+    return 0
+
+
+def cmd_publish(args) -> int:
+    from . import server
+
+    res = server.publish(not args.private)
+    if res["public"]:
+        print("Your page is public: %s" % res["url"])
+        print("Card: %s/card.svg" % res["url"])
+    else:
+        print("Your page is private now.")
+    return 0
+
+
+def cmd_unlink(args) -> int:
+    from . import server
+
+    print(server.unlink(delete=args.delete))
+    return 0
+
+
+def cmd_account(args) -> int:
+    from . import server
+
+    m = server.me()
+    print("%s · GitHub user %s · page %s (%s)" % (server.server_url(), m["login"], m["url"],
+                                                   "public" if m["public"] else "private"))
+    prs = m.get("prs") or {}
+    print("PRs: %s uploaded, %s checked by the server, %s merged with you as the author"
+          % (prs.get("total") or 0, prs.get("checked") or 0, prs.get("merged") or 0))
+    for h in m.get("hosts") or []:
+        print("  %-16s %5d days, last day %s" % (h["host"], h["days"], h["last_day"]))
+    print("Linked hosts: %s" % ", ".join(t["name"] for t in m.get("tokens") or []))
+    return 0
 
 
 def cmd_remote(args) -> int:
@@ -362,6 +444,27 @@ def build_parser() -> argparse.ArgumentParser:
     h = sub.add_parser("hook", help="run `tokstats collect` after each Claude Code session")
     h.add_argument("action", choices=["install", "uninstall", "status"])
     h.set_defaults(func=cmd_hook)
+
+    lk = sub.add_parser("link", help="link this host to your page on tokstats.dev (uses gh to prove your GitHub account)")
+    lk.add_argument("--host-name", help="the name of this host on the server (default: the archive name)")
+    lk.add_argument("--server", help=argparse.SUPPRESS)
+    lk.set_defaults(func=cmd_link)
+
+    up = sub.add_parser("upload", help="send the changed day rows to tokstats.dev (sync does this)")
+    up.add_argument("--dry-run", action="store_true", help="print the rows as JSON and send nothing")
+    up.add_argument("--all", action="store_true", help="all days, not only the changed ones")
+    up.set_defaults(func=cmd_upload)
+
+    pb = sub.add_parser("publish", help="make your page on tokstats.dev public")
+    pb.add_argument("--private", action="store_true", help="make it private again")
+    pb.set_defaults(func=cmd_publish)
+
+    ac = sub.add_parser("account", help="show what tokstats.dev has for you")
+    ac.set_defaults(func=cmd_account)
+
+    ul = sub.add_parser("unlink", help="remove the link of this host to tokstats.dev")
+    ul.add_argument("--delete", action="store_true", help="also delete all your data on the server")
+    ul.set_defaults(func=cmd_unlink)
 
     s = sub.add_parser("status", help="show the archive of each host and the data at risk")
     s.set_defaults(func=cmd_status)
