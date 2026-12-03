@@ -22,8 +22,10 @@ what you delivered: merged PRs, commits, projects, active days, and tokens.
 - **Tokens counted once.** Claude Code's `/usage` counts each streamed line of a
   response, about 2x the real number. tokstats counts each response once (see
   [Why the numbers differ from /usage](#why-the-numbers-differ-from-usage)).
-- **Local only.** tokstats has no server. It sends nothing anywhere, except
-  PR URLs to GitHub when you run `verify-prs`.
+- **Local by default.** Everything works on your computer with no server.
+  tokstats sends nothing anywhere unless you ask: PR URLs to GitHub when you run
+  `verify-prs`, and daily totals to tokstats.dev only after you run
+  `tokstats link` (see [Your page on tokstats.dev](#your-page-on-tokstatsdev-optional)).
 - **No dependencies.** Python 3.9+ standard library.
 
 ## Example
